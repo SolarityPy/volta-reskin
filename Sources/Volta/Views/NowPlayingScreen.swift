@@ -160,7 +160,7 @@ struct NowPlayingScreen: View {
         )
     }
     private var playerBackgroundFadeColor: Color {
-        normalizedPlayerBackgroundColors.last ?? Color(white: 0.08)
+        Theme.background
     }
     private var playerBackgroundArtwork: UIImage? {
         audio.currentLiveArtwork?.animatedImage ?? audio.currentArtwork
@@ -184,24 +184,15 @@ struct NowPlayingScreen: View {
             && playerBackgroundArtwork != nil
     }
     private var usesDynamicPlayerBackground: Bool {
-        usesGradientPlayerBackground || usesAnimatedPlayerBackground
+        false
     }
-    @ViewBuilder
+    // Sleeve: the player sits on the flat app background. The art-tinted and
+    // animated backgrounds from upstream are not drawn any more.
     private var playerBackgroundSurface: some View {
-        if usesAnimatedPlayerBackground {
-            AnimatedPlayerBackground(
-                artwork: playerBackgroundArtwork,
-                artworkID: playerBackgroundArtworkID,
-                fallbackColor: playerBackgroundFadeColor
-            )
-        } else if usesGradientPlayerBackground {
-            playerBackgroundGradient
-        } else {
-            // Preserve the original 1.3.1 solid-color rendering path when the
-            // gradient style is not actively selected.
-            playerBackgroundFadeColor
-        }
+        Theme.background
     }
+    /// Accent used inside the player.
+    private var playerAccent: Color { Theme.accent }
     var body: some View {
         GeometryReader { rootGeometry in
             ZStack {
@@ -478,9 +469,10 @@ struct NowPlayingScreen: View {
     }
 
     // Full-bleed artwork header for live/stylized covers.
+    // Sleeve: the cover is always edge to edge and square, starting at the
+    // top safe-area edge.
     private var prefersFullBleedCover: Bool {
-        if audio.currentLiveArtwork != nil { return true }
-        return stylizedPlayerCover && audio.currentArtwork != nil
+        true
     }
 
     /// A persistent portrait stage keeps the scrubber and every control below
@@ -488,7 +480,6 @@ struct NowPlayingScreen: View {
     /// layer can follow its own portion of the supplied keyframe sequence.
     private func portraitQueueStage(in geo: GeometryProxy, progress rawProgress: CGFloat) -> some View {
         let width = geo.size.width
-        let topInset = geo.safeAreaInsets.top
         let progress = min(max(rawProgress, 0), 1)
         let artworkProgress = smoothStep(progress, from: 0, to: 1)
         let sourceOpacity = 1 - smoothStep(progress, from: 0.46, to: 0.78)
@@ -501,9 +492,9 @@ struct NowPlayingScreen: View {
         let compactSide: CGFloat = 72
         let standardSide = max(0, width - 48)
         let sourceX: CGFloat = prefersFullBleedCover ? 0 : 24
-        let sourceY: CGFloat = prefersFullBleedCover ? -topInset - 24 : 8
+        let sourceY: CGFloat = prefersFullBleedCover ? -24 : 8
         let sourceWidth: CGFloat = prefersFullBleedCover ? width : standardSide
-        let sourceHeight: CGFloat = prefersFullBleedCover ? width + topInset : standardSide
+        let sourceHeight: CGFloat = prefersFullBleedCover ? width : standardSide
         let targetX: CGFloat = 24
         let targetY: CGFloat = 8
         let artworkX = interpolate(sourceX, targetX, artworkProgress)
@@ -514,7 +505,7 @@ struct NowPlayingScreen: View {
         let scaledArtworkHeight = sourceHeight * artworkRenderScale
         let artworkCropOffset = (artworkHeight - scaledArtworkHeight) / 2
         let sourceCornerRadius: CGFloat = prefersFullBleedCover ? 0 : 18
-        let cornerRadius = interpolate(sourceCornerRadius, 8, artworkProgress)
+        let cornerRadius = interpolate(sourceCornerRadius, 0, artworkProgress)
         let normalPlaybackScale: CGFloat = {
             guard !prefersFullBleedCover,
                   artworkAnimation,
@@ -530,7 +521,7 @@ struct NowPlayingScreen: View {
         // The invisible standard scaffold is deliberately used for both cover
         // styles. A live artwork arriving can no longer move the scrubber.
         let standardInfoY = standardSide + 50
-        let sourceInfoY = prefersFullBleedCover ? width - 6 : standardInfoY
+        let sourceInfoY = prefersFullBleedCover ? width - 2 : standardInfoY
         let compactSourceInfoY = targetY + compactSide + 12
         let trackInfoY = interpolate(sourceInfoY, compactSourceInfoY, artworkProgress)
         let queueTravel = max(0, standardSide - compactSide)
@@ -601,22 +592,6 @@ struct NowPlayingScreen: View {
                         .transition(trackChangeTransition)
                         .animation(trackChangeAnimation, value: audio.currentSong?.id)
 
-                    if prefersFullBleedCover && !usesDynamicPlayerBackground {
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0),
-                                .init(color: playerBackgroundFadeColor.opacity(0.55), location: 0.72),
-                                .init(color: playerBackgroundFadeColor, location: 1)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(width: width, height: width * 0.30)
-                        .offset(y: width - 24 - width * 0.30)
-                        .opacity(1 - smoothStep(progress, from: 0, to: 0.40))
-                        .allowsHitTesting(false)
-                    }
-
                     trackInfo
                         .frame(width: standardSide, alignment: .leading)
                         .offset(x: 24, y: trackInfoY)
@@ -661,7 +636,6 @@ struct NowPlayingScreen: View {
         progress rawProgress: CGFloat
     ) -> some View {
         let width = geo.size.width
-        let topInset = geo.safeAreaInsets.top
         let progress = min(max(rawProgress, 0), 1)
         let artworkProgress = smoothStep(progress, from: 0, to: 1)
         let sourceOpacity = 1 - smoothStep(progress, from: 0.46, to: 0.78)
@@ -672,9 +646,9 @@ struct NowPlayingScreen: View {
         let compactSide: CGFloat = 48
         let standardSide = max(0, width - 48)
         let sourceX: CGFloat = prefersFullBleedCover ? 0 : 24
-        let sourceY: CGFloat = prefersFullBleedCover ? -topInset - 24 : 8
+        let sourceY: CGFloat = prefersFullBleedCover ? -24 : 8
         let sourceWidth: CGFloat = prefersFullBleedCover ? width : standardSide
-        let sourceHeight: CGFloat = prefersFullBleedCover ? width + topInset : standardSide
+        let sourceHeight: CGFloat = prefersFullBleedCover ? width : standardSide
         let targetX: CGFloat = 20
         let targetY: CGFloat = 4
         let artworkX = interpolate(sourceX, targetX, artworkProgress)
@@ -685,7 +659,7 @@ struct NowPlayingScreen: View {
         let scaledArtworkHeight = sourceHeight * artworkRenderScale
         let artworkCropOffset = (artworkHeight - scaledArtworkHeight) / 2
         let sourceCornerRadius: CGFloat = prefersFullBleedCover ? 0 : 18
-        let cornerRadius = interpolate(sourceCornerRadius, 8, artworkProgress)
+        let cornerRadius = interpolate(sourceCornerRadius, 0, artworkProgress)
         let normalPlaybackScale: CGFloat = {
             guard !prefersFullBleedCover,
                   artworkAnimation,
@@ -699,7 +673,7 @@ struct NowPlayingScreen: View {
         )
 
         let standardInfoY = standardSide + 50
-        let sourceInfoY = prefersFullBleedCover ? width - 6 : standardInfoY
+        let sourceInfoY = prefersFullBleedCover ? width - 2 : standardInfoY
         let compactSourceInfoY = targetY + compactSide + 8
         let trackInfoY = interpolate(sourceInfoY, compactSourceInfoY, artworkProgress)
         let bodyTravel = max(0, standardSide - compactSide)
@@ -748,22 +722,6 @@ struct NowPlayingScreen: View {
                 .id(audio.currentSong?.id)
                 .transition(trackChangeTransition)
                 .animation(trackChangeAnimation, value: audio.currentSong?.id)
-
-            if prefersFullBleedCover && !usesDynamicPlayerBackground {
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: playerBackgroundFadeColor.opacity(0.55), location: 0.72),
-                        .init(color: playerBackgroundFadeColor, location: 1)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(width: width, height: width * 0.30)
-                .offset(y: width - 24 - width * 0.30)
-                .opacity(1 - smoothStep(progress, from: 0, to: 0.40))
-                .allowsHitTesting(false)
-            }
 
             trackInfo
                 .frame(width: standardSide, alignment: .leading)
@@ -1440,19 +1398,24 @@ struct NowPlayingScreen: View {
     }
 
     @ViewBuilder
+    @ViewBuilder
+    private var sleepTimerMenuItems: some View {
+        if audio.sleepTimerActive {
+            Button(role: .destructive) { audio.cancelSleepTimer() } label: {
+                Label(audio.sleepEndsAtTrackEnd ? L(.sleep_cancel_end_of_track) : L(.sleep_cancel_timer),
+                      systemImage: "xmark.circle")
+            }
+            Divider()
+        }
+        ForEach([5, 15, 30, 45, 60], id: \.self) { m in
+            Button(L(.sleep_minutes, m)) { audio.startSleepTimer(minutes: m) }
+        }
+        Button(L(.sleep_end_of_track)) { audio.startSleepTimerEndOfTrack() }
+    }
+
     private var sleepTimerMenu: some View {
         Menu {
-            if audio.sleepTimerActive {
-                Button(role: .destructive) { audio.cancelSleepTimer() } label: {
-                    Label(audio.sleepEndsAtTrackEnd ? L(.sleep_cancel_end_of_track) : L(.sleep_cancel_timer),
-                          systemImage: "xmark.circle")
-                }
-                Divider()
-            }
-            ForEach([5, 15, 30, 45, 60], id: \.self) { m in
-                Button(L(.sleep_minutes, m)) { audio.startSleepTimer(minutes: m) }
-            }
-            Button(L(.sleep_end_of_track)) { audio.startSleepTimerEndOfTrack() }
+            sleepTimerMenuItems
         } label: {
             Image(systemName: audio.sleepTimerActive ? "moon.fill" : "moon.zzz")
                 .font(.system(size: 20, weight: .medium))
@@ -1465,7 +1428,7 @@ struct NowPlayingScreen: View {
     // MARK: - Drag handle
 
     private var dragHandle: some View {
-        Capsule()
+        Rectangle()
             .fill(.white.opacity(0.3))
             .frame(width: 36, height: 4)
             .padding(.top, 12)
@@ -1906,7 +1869,7 @@ struct NowPlayingScreen: View {
                 selectPlayerTab(.nowPlaying)
             } label: {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    Rectangle()
                         .fill(Color(white: 0.15))
                     if let image = audio.currentArtwork {
                         Image(uiImage: image)
@@ -1918,7 +1881,7 @@ struct NowPlayingScreen: View {
                     width: queueHeroDestination ? 72 : 48,
                     height: queueHeroDestination ? 72 : 48
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(Rectangle())
             }
             .buttonStyle(.plain)
             .opacity(showsArtwork ? 1 : 0)
@@ -2020,9 +1983,8 @@ struct NowPlayingScreen: View {
     private var nowPlayingContent: some View {
         VStack(spacing: 0) {
             artworkView
-                .padding(.horizontal, 24)
                 .padding(.top, 8)
-                .padding(.bottom, 42)
+                .padding(.bottom, 24)
 
             trackInfo
                 .padding(.horizontal, 24)
@@ -2033,9 +1995,8 @@ struct NowPlayingScreen: View {
 
     private var artworkView: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            Rectangle()
                 .fill(Color(white: 0.12))
-                .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
             if let live = audio.currentLiveArtwork {
                 // Full-player live artwork.
                 liveArtworkView(live)
@@ -2049,10 +2010,8 @@ struct NowPlayingScreen: View {
                     .foregroundStyle(.white.opacity(0.3))
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(Rectangle())
         .aspectRatio(1, contentMode: .fit)
-        .scaleEffect((artworkAnimation && !PerformanceMode.reduceAnimations) ? (audio.isPlaying ? 1.0 : 0.88) : 1.0)
-        .animation(.spring(response: 0.5, dampingFraction: 0.75), value: audio.isPlaying)
         .id(audio.currentSong?.id)
         .transition(trackChangeTransition)
         .animation(trackChangeAnimation, value: audio.currentSong?.id)
@@ -2076,105 +2035,78 @@ struct NowPlayingScreen: View {
         }
     }
 
+    // Sleeve: heavy title, then "Artist · Album, year". Star and the menu
+    // moved to the transport row.
     private var trackInfo: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 5) {
-                if audio.isMixing && audio.transitionMode == .automix {
-                    HStack(spacing: 5) {
-                        Image(systemName: "waveform.path")
-                            .symbolVariableColorRepeatingCompat()
-                        Text(L(.player_mixing))
-                    }
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Theme.accent.opacity(0.16)))
-                    .transition(.opacity.combined(with: .scale))
-                }
-                OverflowSlidingText(
-                    text: audio.currentSong?.title ?? " ",
-                    font: .title2.bold(),
-                    uiFont: .systemFont(
-                        ofSize: UIFont.preferredFont(forTextStyle: .title2).pointSize,
-                        weight: .bold
-                    ),
-                    color: .white
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Button { presentArtistAlbumPicker() } label: {
-                    Text(audio.currentSong?.artist ?? " ")
-                        .font(.body)
-                        .foregroundStyle(.white.opacity((isFetchingArtist || isFetchingAlbum) ? 0.35 : 0.65))
-                        .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                .disabled(audio.currentSong?.artistId == nil && audio.currentSong?.albumId == nil)
+        VStack(alignment: .leading, spacing: 6) {
+            if audio.isMixing && audio.transitionMode == .automix {
+                Text(L(.player_mixing))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(playerAccent)
+                    .transition(.opacity)
             }
-            Spacer()
-            HStack(spacing: 4) {
-                Button {
-                    if let id = audio.currentSong?.id { audio.toggleStar(songID: id) }
-                } label: {
-                    Image(systemName: audio.currentSong.map { audio.isStarred($0.id) } == true
-                          ? Symbols.star : Symbols.starEmpty)
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(audio.currentSong.map { audio.isStarred($0.id) } == true
-                                         ? .yellow : .white.opacity(0.6))
-                        .frame(width: 36, height: 36)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .animation(.spring(response: 0.3, dampingFraction: 0.6),
-                           value: audio.currentSong.map { audio.isStarred($0.id) })
-
-                Menu {
-                    currentSongRatingMenuItem
-                    Button {
-                        if let s = audio.currentSong { tasteStore.toggleDislike(s.id) }
-                    } label: {
-                        Label(currentTaste == .disliked ? L(.action_remove_dislike) : L(.action_dislike),
-                              systemImage: currentTaste == .disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                    }
-                    Divider()
-                    Button {
-                        if let s = audio.currentSong { audio.playNext(s) }
-                    } label: {
-                        Label(L(.action_play_next), systemImage: "text.line.first.and.arrowtriangle.forward")
-                    }
-                    Button {
-                        if let s = audio.currentSong { audio.addToQueue(s) }
-                    } label: {
-                        Label(L(.action_play_last), systemImage: "text.line.last.and.arrowtriangle.forward")
-                    }
-                    Divider()
-                    Button { infoSheet = .info } label: { Label(L(.action_info), systemImage: Symbols.info) }
-                    Button { infoSheet = .credits } label: { Label(L(.action_view_credits), systemImage: "list.star") }
-                    Button { shareCurrentSong() } label: { Label(L(.action_share), systemImage: Symbols.share) }
-                    Divider()
-                    if audio.currentSong?.albumId != nil {
-                        Button { openCurrentAlbum() } label: {
-                            Label(L(.action_go_to_album), systemImage: "square.stack")
-                        }
-                    }
-                    if audio.currentSong?.artistId != nil {
-                        Button { openCurrentArtist() } label: {
-                            Label(L(.action_go_to_artist), systemImage: "person.fill")
-                        }
-                    }
-                } label: {
-                    Image(systemName: Symbols.more)
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.6))
-                        .frame(width: 36, height: 36)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            OverflowSlidingText(
+                text: audio.currentSong?.title ?? " ",
+                font: .system(size: 30, weight: .heavy),
+                uiFont: .systemFont(ofSize: 30, weight: .heavy),
+                color: Theme.primaryText
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button { presentArtistAlbumPicker() } label: {
+                trackByline
+                    .font(.system(size: 17))
+                    .lineLimit(1)
+                    .opacity((isFetchingArtist || isFetchingAlbum) ? 0.5 : 1)
             }
+            .buttonStyle(.plain)
+            .disabled(audio.currentSong?.artistId == nil && audio.currentSong?.albumId == nil)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .id(audio.currentSong?.id)
         .transition(trackChangeTransition)
         .animation(trackChangeAnimation, value: audio.currentSong?.id)
+    }
+
+    private var trackByline: Text {
+        let artist = Text(verbatim: audio.currentSong?.artist ?? " ")
+            .fontWeight(.semibold)
+            .foregroundColor(Theme.primaryText)
+        guard let detail = trackBylineDetail else { return artist }
+        let rest = Text(verbatim: " \u{00B7} " + detail)
+            .foregroundColor(Theme.secondaryText)
+        return artist + rest
+    }
+
+    private var trackBylineDetail: String? {
+        guard let song = audio.currentSong,
+              let album = song.album,
+              !album.isEmpty else { return nil }
+        if let year = song.year, year > 0 {
+            return album + ", " + String(year)
+        }
+        return album
+    }
+
+    /// "FLAC 16 bit, 44.1 kHz" from the song's own metadata.
+    private func formatLine(for song: Song?) -> String? {
+        guard let song else { return nil }
+        var parts: [String] = []
+        var head = (song.codec ?? song.suffix ?? "").uppercased()
+        if let depth = song.bitDepth, depth > 0 {
+            head += head.isEmpty ? "\(depth) bit" : " \(depth) bit"
+        }
+        if !head.isEmpty { parts.append(head) }
+        if let rate = song.samplingRate, rate > 0 {
+            let khz = Double(rate) / 1000
+            if khz == khz.rounded() {
+                parts.append("\(Int(khz)) kHz")
+            } else {
+                parts.append(String(format: "%.1f kHz", khz))
+            }
+        } else if let kbps = song.bitRate, kbps > 0 {
+            parts.append("\(kbps) kbps")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
     // MARK: - Scrubber
@@ -2193,6 +2125,7 @@ struct NowPlayingScreen: View {
                 ScrubBar(
                     duration: total,
                     currentTime: t,
+                    accent: playerAccent,
                     scrubbing: $scrubbing,
                     scrubTime: $scrubTime,
                     onSeek: { audio.seek(to: $0) }
@@ -2210,17 +2143,21 @@ struct NowPlayingScreen: View {
             for: audio.currentSong,
             isTranscoding: audio.currentPlaybackUsesTranscode
         )
+        // Transcoded streams say so; otherwise show the file's real format.
+        let formatLabel: String? = audio.currentPlaybackUsesTranscode
+            ? losslessStatus?.title
+            : (formatLine(for: audio.currentSong) ?? losslessStatus?.title)
         return HStack {
             timeText(formatTime(t))
+                .fontWeight(.semibold)
+                .foregroundStyle(Theme.primaryText)
             Spacer()
-            if let losslessStatus, showLosslessBadge {
+            if let formatLabel, showLosslessBadge {
                 Button { showLosslessInfo = true } label: {
-                    Label(losslessStatus.title, systemImage: losslessStatus.systemImage)
-                        .font(.caption2.bold())
-                        .foregroundStyle(.white.opacity(0.7))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(.white.opacity(0.15), in: Capsule())
+                    Text(formatLabel)
+                        .lineLimit(1)
+                        .frame(height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $showLosslessInfo) {
@@ -2238,11 +2175,11 @@ struct NowPlayingScreen: View {
                 }
             }
             Spacer()
-            timeText("-\(formatTime(max(0, total - t)))")
+            timeText(formatTime(total))
         }
-        .font(.caption)
-        .foregroundStyle(.white.opacity(0.5))
-        // Fixed line height so the badge can't shift the time labels.
+        .font(.footnote)
+        .foregroundStyle(Theme.secondaryText)
+        // Fixed line height so the format text can't shift the time labels.
         .frame(height: 22)
     }
 
@@ -2255,73 +2192,224 @@ struct NowPlayingScreen: View {
 
     // MARK: - Playback controls
 
-    // Shared transport row.
+    // Sleeve transport: left-aligned previous / play / next, then the quiet
+    // actions (star, lyrics, output, menu) on the right.
     private var transportControls: some View {
         HStack(spacing: 0) {
-            Spacer()
-
             Button { skipPrevious() } label: {
-                transportIcon(Symbols.previous, size: 32, bounceID: prevBounceID)
-                    .frame(width: 68, height: 68)
+                transportIcon(Symbols.previous, size: 26, bounceID: prevBounceID)
+                    .frame(width: 44, height: 56, alignment: .leading)
+                    .contentShape(Rectangle())
                     .offset(x: prevNudge)
             }
             .buttonStyle(PlayerTransportButtonStyle(reducesMotion: reducesPlayerMotion))
 
-            Spacer()
-
             Button { audio.togglePlayPause() } label: {
                 Image(systemName: audio.isPlaying ? Symbols.pause : Symbols.play)
-                    .font(.system(size: 42, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 84, height: 84)
-                    .animation(.spring(response: 0.25, dampingFraction: 0.7), value: audio.isPlaying)
+                    .font(.system(size: 40, weight: .bold))
+                    .foregroundStyle(Theme.primaryText)
+                    .frame(width: 68, height: 56)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            Spacer()
-
             Button { skipNext() } label: {
-                transportIcon(Symbols.next, size: 32, bounceID: skipBounceID)
-                    .frame(width: 68, height: 68)
+                transportIcon(Symbols.next, size: 26, bounceID: skipBounceID)
+                    .frame(width: 44, height: 56, alignment: .trailing)
+                    .contentShape(Rectangle())
                     .offset(x: skipNudge)
             }
             .buttonStyle(PlayerTransportButtonStyle(reducesMotion: reducesPlayerMotion))
 
-            Spacer()
+            Spacer(minLength: 8)
+
+            HStack(spacing: 2) {
+                Button {
+                    if let id = audio.currentSong?.id { audio.toggleStar(songID: id) }
+                } label: {
+                    sleeveIcon(
+                        currentSongIsStarred ? Symbols.star : Symbols.starEmpty,
+                        active: currentSongIsStarred
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Star")
+
+                Button {
+                    selectPlayerTab(activeTab == .lyrics ? .nowPlaying : .lyrics)
+                } label: {
+                    sleeveIcon(
+                        activeTab == .lyrics ? Symbols.lyrics : Symbols.lyricsInactive,
+                        active: activeTab == .lyrics
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Lyrics")
+
+                OutputRouteButton()
+                    .frame(width: 38, height: 44)
+
+                playerMoreMenu
+            }
+        }
+        .padding(.horizontal, 24)
+    }
+
+    private var currentSongIsStarred: Bool {
+        guard let song = audio.currentSong else { return false }
+        return audio.isStarred(song.id)
+    }
+
+    private func sleeveIcon(_ symbol: String, active: Bool = false) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 19, weight: .medium))
+            .foregroundStyle(active ? playerAccent : Theme.secondaryText)
+            .frame(width: 38, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    // Everything the old five-icon row and the old title menu did, as one menu.
+    private var playerMoreMenu: some View {
+        Menu {
+            currentSongRatingMenuItem
+            Button {
+                if let s = audio.currentSong { tasteStore.toggleDislike(s.id) }
+            } label: {
+                Label(currentTaste == .disliked ? L(.action_remove_dislike) : L(.action_dislike),
+                      systemImage: currentTaste == .disliked ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+            }
+            Divider()
+            Button { audio.toggleShuffle() } label: {
+                Label(audio.isShuffle ? "Shuffle: on" : "Shuffle: off", systemImage: Symbols.shuffle)
+            }
+            Button { audio.cycleRepeat() } label: {
+                Label(repeatMenuTitle, systemImage: audio.repeatMode == .one ? Symbols.repeatOne : Symbols.repeatAll)
+            }
+            Button { audio.cycleAutoplay() } label: {
+                Label(autoplayMenuTitle, systemImage: "infinity")
+            }
+            Button { audio.cycleTransitionMode() } label: {
+                Label("Transitions: " + audio.transitionMode.settingsLabel, systemImage: audio.transitionMode.icon)
+            }
+            Divider()
+            Menu {
+                sleepTimerMenuItems
+            } label: {
+                Label("Sleep timer", systemImage: audio.sleepTimerActive ? "moon.fill" : "moon.zzz")
+            }
+            Button { showEqualizer = true } label: {
+                Label("Equalizer", systemImage: "slider.vertical.3")
+            }
+            Button { showVisualizer = true } label: {
+                Label("Visualizer", systemImage: Symbols.visualizer)
+            }
+            Divider()
+            Button {
+                if let s = audio.currentSong { audio.playNext(s) }
+            } label: {
+                Label(L(.action_play_next), systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            Button {
+                if let s = audio.currentSong { audio.addToQueue(s) }
+            } label: {
+                Label(L(.action_play_last), systemImage: "text.line.last.and.arrowtriangle.forward")
+            }
+            Button { infoSheet = .info } label: { Label(L(.action_info), systemImage: Symbols.info) }
+            Button { infoSheet = .credits } label: { Label(L(.action_view_credits), systemImage: "list.star") }
+            Button { shareCurrentSong() } label: { Label(L(.action_share), systemImage: Symbols.share) }
+        } label: {
+            sleeveIcon(Symbols.more)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var repeatMenuTitle: String {
+        switch audio.repeatMode {
+        case .off: return "Repeat: off"
+        case .all: return "Repeat: queue"
+        case .one: return "Repeat: this track"
         }
     }
 
-    // volume slider + bottom action bar, pinned below the centred transport row
-    private var bottomControls: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: Symbols.volumeLow)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.5))
-                SystemVolumeSlider(isInteracting: $isAdjustingVolume)
-                    .frame(height: RuntimeCompatibility.isIOS16 ? 28 : 20)
-                    .scaleEffect(x: 1, y: isAdjustingVolume ? 1.7 : 1, anchor: .center)
-                    .animation(.spring(response: 0.24, dampingFraction: 0.72), value: isAdjustingVolume)
-                Image(systemName: Symbols.volumeHigh)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.5))
-            }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 16)
-
-            // The quick-action strip is intentionally data driven: users can
-            // reorder it or replace any of the defaults in Player Controls.
-            HStack(spacing: 0) {
-                ForEach(playerControls.visibleActions) { action in
-                    playerQuickAction(action)
-                        .frame(width: 44, height: 44)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 8)
+    private var autoplayMenuTitle: String {
+        switch audio.autoplayMode {
+        case .off: return "Autoplay: off"
+        case .random: return "Autoplay: random"
+        case .algorithm: return "Autoplay: similar"
         }
+    }
+
+    // Sleeve: one line under the transport says what is next and when the
+    // queue runs out. Tapping it opens the queue. (The volume slider is gone;
+    // the hardware buttons do that.)
+    private var bottomControls: some View {
+        Button {
+            if activeTab == .queue, showQueueHistory {
+                queueScrollRequest += 1
+            } else {
+                selectPlayerTab(activeTab == .queue ? .nowPlaying : .queue)
+            }
+        } label: {
+            TimelineView(.periodic(from: Date(), by: 20)) { context in
+                queueSummaryLine(now: context.date)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 8)
+        .accessibilityLabel("Queue")
+    }
+
+    private func queueSummaryLine(now: Date) -> some View {
+        let remaining = queueRemainingSeconds()
+        return HStack(spacing: 12) {
+            nextLineText(queueUpcomingSongs.first)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if remaining > 0 {
+                Text(verbatim: queueEndsText(remaining: remaining, now: now))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(activeTab == .queue ? playerAccent : Theme.secondaryText)
+    }
+
+    private func nextLineText(_ song: Song?) -> Text {
+        guard let song else { return Text(verbatim: "End of queue") }
+        let title = Text(verbatim: song.title)
+            .fontWeight(.semibold)
+            .foregroundColor(Theme.primaryText)
+        return Text(verbatim: "Next: ") + title
+    }
+
+    /// Seconds of music left: the rest of this track plus everything queued.
+    private func queueRemainingSeconds() -> TimeInterval {
+        var total = audio.playbackTimeSnapshot().remaining
+        if !total.isFinite { total = 0 }
+        for song in queueUpcomingSongs {
+            total += TimeInterval(song.duration ?? 0)
+        }
+        return total
+    }
+
+    private func queueEndsText(remaining: TimeInterval, now: Date) -> String {
+        let minutes = max(1, Int((remaining / 60).rounded()))
+        let left: String
+        if minutes >= 60 {
+            left = "\(minutes / 60) h \(minutes % 60) min left"
+        } else {
+            left = "\(minutes) min left"
+        }
+        // With repeat on the queue never ends, so there is no end time.
+        guard audio.repeatMode == .off else { return left }
+        let end = now.addingTimeInterval(remaining)
+        return left + ", ends " + end.formatted(date: .omitted, time: .shortened)
     }
 
     @ViewBuilder
@@ -2397,7 +2485,7 @@ struct NowPlayingScreen: View {
     private func quickActionIcon(_ symbol: String, active: Bool = false) -> some View {
         Image(systemName: symbol)
             .font(.system(size: 20, weight: .medium))
-            .foregroundStyle(active ? Theme.accent : .white.opacity(0.6))
+            .foregroundStyle(active ? playerAccent : Theme.secondaryText)
             .frame(width: 44, height: 44)
     }
 
@@ -3057,20 +3145,21 @@ private struct PassiveAudioVisualizerView: View {
 private struct ScrubBar: View {
     let duration: TimeInterval
     let currentTime: TimeInterval
+    var accent: Color = Theme.accent
     @Binding var scrubbing: Bool
     @Binding var scrubTime: TimeInterval
     let onSeek: (TimeInterval) -> Void
 
     var body: some View {
         GeometryReader { geo in
-            let trackHeight: CGFloat = scrubbing ? 9 : 5
+            let trackHeight: CGFloat = scrubbing ? 8 : 4
             let progress = duration > 0 ? min(1, max(0, currentTime / duration)) : 0
             let fillWidth = max(0, min(geo.size.width, geo.size.width * CGFloat(progress)))
-            Capsule().fill(.white.opacity(0.2))
+            Rectangle().fill(Theme.track)
                 .frame(width: geo.size.width, height: trackHeight)
                 .overlay(alignment: .leading) {
-                    // scrubber stays white regardless of accent colour
-                    Capsule().fill(.white)
+                    // Sleeve: the played part is the one place the accent shows.
+                    Rectangle().fill(accent)
                         .frame(width: fillWidth, height: trackHeight)
                 }
                 .frame(maxHeight: .infinity, alignment: .center)
@@ -3489,7 +3578,7 @@ private struct OutputRouteButton: View {
             AirPlayButton()
             Image(systemName: route.iconName)
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(route.isExternal ? Theme.accent : .white.opacity(0.6))
+                .foregroundStyle(route.isExternal ? Theme.accent : Theme.secondaryText)
                 .allowsHitTesting(false)
                 .id(route.iconName)
                 .transition(.scale.combined(with: .opacity))
