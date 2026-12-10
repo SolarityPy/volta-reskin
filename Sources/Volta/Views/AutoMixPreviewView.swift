@@ -189,7 +189,7 @@ struct AutoMixPreviewView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 11)
                     .background(Capsule().fill(Theme.accent))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
             }
             .disabled(engine.isLoading || engine.plan?.usesDualPlayers != true)
         }

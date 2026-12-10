@@ -273,7 +273,7 @@ struct SettingsView: View {
     @AppStorage(PlayerDynamicBackgroundStyle.storageKey) var dynamicBackgroundStyle = PlayerDynamicBackgroundStyle.defaultStyle
     @AppStorage("showTrackArtwork")    var showTrackArtwork    = true
     @AppStorage("albumTrackTitleDisplayMode") var albumTrackTitleDisplayMode = AlbumTrackTitleDisplayMode.truncate.rawValue
-    @AppStorage("accentColorName")     var accentColorName     = "purple"
+    @AppStorage("accentColorName")     var accentColorName     = "lime"
     @AppStorage("customAccentRed")      var customAccentRed     = 0.55
     @AppStorage("customAccentGreen")    var customAccentGreen   = 0.36
     @AppStorage("customAccentBlue")     var customAccentBlue    = 0.96
