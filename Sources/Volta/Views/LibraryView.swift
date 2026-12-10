@@ -580,7 +580,7 @@ struct LegacyLibraryView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
                     .background(Theme.accent, in: Capsule())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
             }
             .buttonStyle(.plain)
 

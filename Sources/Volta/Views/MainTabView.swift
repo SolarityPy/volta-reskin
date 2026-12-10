@@ -29,7 +29,7 @@ private let playerDismissalDuration: Double = 0.54
 
 struct MainTabView: View {
     @EnvironmentObject private var appState: AppState
-    @AppStorage("accentColorName") private var accentColorName = "purple"
+    @AppStorage("accentColorName") private var accentColorName = "lime"
     @AppStorage("customAccentRed") private var customAccentRed = 0.55
     @AppStorage("customAccentGreen") private var customAccentGreen = 0.36
     @AppStorage("customAccentBlue") private var customAccentBlue = 0.96

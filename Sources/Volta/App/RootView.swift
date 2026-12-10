@@ -3,7 +3,7 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("accentColorName") private var accentColorName = "purple"
+    @AppStorage("accentColorName") private var accentColorName = "lime"
     @AppStorage("customAccentRed") private var customAccentRed = 0.55
     @AppStorage("customAccentGreen") private var customAccentGreen = 0.36
     @AppStorage("customAccentBlue") private var customAccentBlue = 0.96
@@ -143,7 +143,7 @@ private struct StartupConnectionView: View {
                 Button(action: onContinue) {
                     Label("Continue Trying", systemImage: "arrow.clockwise")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.onAccent)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
                         .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))

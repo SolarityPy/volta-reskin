@@ -608,7 +608,7 @@ struct HomeView: View {
             } label: {
                 Label(L(.action_retry_connection), systemImage: "arrow.clockwise")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .background(Theme.accent, in: Capsule())

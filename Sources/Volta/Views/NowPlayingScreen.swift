@@ -76,7 +76,7 @@ struct NowPlayingScreen: View {
     // look animated covers get
     @AppStorage("stylizedPlayerCover") private var stylizedPlayerCover = false
     // observe accent so player controls retint live on change
-    @AppStorage("accentColorName") private var accentColorName = "purple"
+    @AppStorage("accentColorName") private var accentColorName = "lime"
 
     // skip/prev nudge animation
     @State private var skipNudge: CGFloat = 0

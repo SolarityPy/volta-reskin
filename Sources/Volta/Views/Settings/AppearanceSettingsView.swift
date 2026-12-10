@@ -219,7 +219,7 @@ extension SettingsView {
                                         .overlay(
                                             Image(systemName: "checkmark")
                                                 .font(.system(size: 13, weight: .bold))
-                                                .foregroundStyle(.white)
+                                                .foregroundStyle(Theme.ink(on: color))
                                                 .opacity(selected ? 1 : 0)
                                         )
                                         .overlay(
