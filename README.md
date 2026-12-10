@@ -3,6 +3,17 @@
 > Imported from upstream commit `c627a89c703e06101e105e672999ae6e6f303e57` (2026-10-14). Everything after the import commit is this fork's changes.
 > Personal sideload build, not on the App Store. The rest of this README is upstream's.
 
+## Getting the IPA (this fork)
+
+Every push to `main` builds an **unsigned** `.ipa` on GitHub Actions ([Build unsigned IPA](../../actions/workflows/build-ipa.yml)). You can also start one by hand there with "Run workflow".
+
+1. Open the latest green run of **Build unsigned IPA** and download the `Volta-...-unsigned.ipa` artifact (GitHub wraps it in a zip; unzip it to get the `.ipa`). Artifacts are kept for 30 days.
+2. Sideload it with your own Apple ID: SideStore, AltStore or Sideloadly will sign it on install. A free Apple ID re-signs every 7 days.
+3. Signing changes the bundle ID to one on your team, so App Groups (the home screen widgets) and some entitlements may not work on a free account. Playback does not depend on them.
+
+The build passes no secrets and does no signing. Same GPL-3.0 terms as upstream apply to the IPA; the source for any build is the commit in its file name.
+
+
 <div align="center">
 
 <img src="img/icon.webp" width="96" height="96" alt="Volta icon">
