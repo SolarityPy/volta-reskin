@@ -1196,7 +1196,9 @@ struct MainTabView: View {
 #endif
 
     private var usesFullBleedArtwork: Bool {
-        audio.currentLiveArtwork != nil
+        // Sleeve: the phone player's cover is always edge to edge and square.
+        if UIDevice.current.userInterfaceIdiom == .phone { return true }
+        return audio.currentLiveArtwork != nil
             || (stylizedPlayerCover && audio.currentArtwork != nil)
     }
 
@@ -2101,11 +2103,12 @@ private struct PlayerExpansionOverlay: View {
 
     private func expandedArtworkFrame(in size: CGSize) -> CGRect {
         if snapshot.usesFullBleedArtwork {
+            // Sleeve: square cover that starts at the top safe-area edge.
             return CGRect(
                 x: 0,
-                y: -safeAreaInsets.top,
+                y: 0,
                 width: size.width,
-                height: size.width + safeAreaInsets.top
+                height: size.width
             )
         }
         let side = max(0, size.width - 48)
