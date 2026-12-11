@@ -49,10 +49,12 @@ jobs:
       - name: Build (unsigned)
         run: |
           set +e
+          # One file per compiler process (no batch mode), so a hung file
+          # is named exactly.
           # Per-file compiles and a type-checker time limit, so a slow
           # expression fails with its file and line instead of hanging.
-          # Optimized (-O). Xcode 26's optimizer hung for 40+ min on
-          # StatsStore.swift, so that file opts out with @_optimize(none).
+          # Optimized (-O). Xcode 26's optimizer hangs on some upstream
+          # files; those opt out with @_optimize(none).
           # (-Onone for the whole app made the UI laggy.)
           xcodebuild build \
             -project Volta.xcodeproj \
@@ -68,6 +70,7 @@ jobs:
             CODE_SIGN_ENTITLEMENTS="" \
             DEVELOPMENT_TEAM="" \
             SWIFT_COMPILATION_MODE=singlefile \
+            SWIFT_ENABLE_BATCH_MODE=NO \
             SWIFT_OPTIMIZATION_LEVEL=-O \
             OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -solver-expression-time-threshold=120 -Xfrontend -warn-long-expression-type-checking=1000 -Xfrontend -warn-long-function-bodies=1000' \
             > "$RUNNER_TEMP/build.log" 2>&1 &
