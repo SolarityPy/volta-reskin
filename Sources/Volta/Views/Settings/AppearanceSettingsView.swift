@@ -133,13 +133,6 @@ extension SettingsView {
                     .tint(Theme.accent)
                 }
 
-                if rowVisible(s, ["simple player animations", "simple player animation", "mini player animation", "player transition", "down up animation"]) {
-                    Toggle(isOn: $simplePlayerAnimations) {
-                        Label(L(.appearance_simple_player_animations), systemImage: "arrow.up.and.down")
-                    }
-                    .tint(Theme.accent)
-                }
-
                 if rowVisible(s, ["stylized album cover", "stylised album cover", "album cover", "album style", "full bleed", "edge to edge", "cover style"]) {
                     Toggle(isOn: $stylizedAlbumCover) {
                         Label(L(.appearance_stylized_album_cover), systemImage: "rectangle.portrait.arrowtriangle.2.outward")

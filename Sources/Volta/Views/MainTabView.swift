@@ -88,15 +88,20 @@ struct MainTabView: View {
     private var reducesPlayerMotion: Bool {
         accessibilityReduceMotion || PerformanceMode.reduceAnimations
     }
+    // Sleeve: the player always slides up as one sheet and follows the finger
+    // down. Upstream's artwork morph is off; it read as clunky with full-screen art.
     private var shouldUseSimplePlayerAnimation: Bool {
-        simplePlayerAnimations && !reducesPlayerMotion
+        !reducesPlayerMotion
     }
     private var playerPresentationDuration: Double {
-        if simplePlayerAnimationActive { return 0.34 }
+        if simplePlayerAnimationActive { return 0.42 }
         return reducesPlayerMotion ? 0.16 : 0.52
     }
     private func playerPresentationAnimation(duration: Double) -> Animation {
-        if reducesPlayerMotion || simplePlayerAnimationActive {
+        if simplePlayerAnimationActive {
+            return Self.sheetCurve(duration: duration)
+        }
+        if reducesPlayerMotion {
             return .easeOut(duration: duration)
         }
         return .spring(
@@ -111,15 +116,22 @@ struct MainTabView: View {
         }
         return max(0.30, duration) + 0.10
     }
+    // Fast start, long soft landing, close to the system sheet curve.
+    private static func sheetCurve(duration: Double) -> Animation {
+        .timingCurve(0.2, 0.9, 0.25, 1, duration: duration)
+    }
     private func playerDismissFlightDuration(for progress: CGFloat) -> Double {
         if reducesPlayerMotion { return 0.16 }
         if simplePlayerAnimationActive {
-            return max(0.18, 0.34 * Double(min(max(progress, 0), 1)))
+            return max(0.16, 0.36 * Double(min(max(progress, 0), 1)))
         }
         return max(0.14, 0.42 * Double(min(max(progress, 0), 1)))
     }
     private func playerDismissFlightAnimation(duration: Double) -> Animation {
-        if reducesPlayerMotion || simplePlayerAnimationActive {
+        if simplePlayerAnimationActive {
+            return .timingCurve(0.3, 0.6, 0.3, 1, duration: duration)
+        }
+        if reducesPlayerMotion {
             return .easeInOut(duration: duration)
         }
         return .easeInOut(duration: duration)
@@ -576,9 +588,9 @@ struct MainTabView: View {
             playerPresentationPhase = .expanding
         }
 
-        let presentationDuration = useSimpleAnimation ? 0.34 : playerPresentationDuration
+        let presentationDuration = useSimpleAnimation ? 0.42 : playerPresentationDuration
         let presentationAnimation: Animation = useSimpleAnimation
-            ? .easeInOut(duration: presentationDuration)
+            ? Self.sheetCurve(duration: presentationDuration)
             : playerPresentationAnimation(duration: presentationDuration)
 
         playerPresentationTask = Task { @MainActor in
@@ -909,7 +921,19 @@ struct MainTabView: View {
     }
 
     private func interactivePlayerProgress(for offset: CGFloat) -> CGFloat {
-        min(max(1 - offset / playerDismissTravel, 0), 1)
+        // The simple sheet moves by (screen height + 24) * (1 - progress), so
+        // use the same distance here and the player tracks the finger 1:1.
+        let travel = simplePlayerAnimationActive ? simpleSheetTravel : playerDismissTravel
+        return min(max(1 - offset / travel, 0), 1)
+    }
+
+    private var simpleSheetTravel: CGFloat {
+        let windowHeight = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \UIWindow.isKeyWindow)?
+            .bounds.height
+        return max(1, (windowHeight ?? 800) + 24)
     }
 
     private func playerContentVerticalOffset(for progress: CGFloat) -> CGFloat {
@@ -929,6 +953,8 @@ struct MainTabView: View {
 
     private func playerContentOpacity(for progress: CGFloat) -> CGFloat {
         if reducesPlayerMotion { return progress }
+        // The sheet slides in whole; fading it as well made it look late.
+        if simplePlayerAnimationActive { return 1 }
         if isPlayerDismissGestureActive { return 1 }
 
         let restingOpacity = playerFullContentOpacity(progress)
