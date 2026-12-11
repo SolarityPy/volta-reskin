@@ -1398,7 +1398,6 @@ struct NowPlayingScreen: View {
     }
 
     @ViewBuilder
-    @ViewBuilder
     private var sleepTimerMenuItems: some View {
         if audio.sleepTimerActive {
             Button(role: .destructive) { audio.cancelSleepTimer() } label: {
