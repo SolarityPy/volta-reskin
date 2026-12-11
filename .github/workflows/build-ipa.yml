@@ -72,22 +72,38 @@ jobs:
             OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -solver-expression-time-threshold=120 -Xfrontend -warn-long-expression-type-checking=1000 -Xfrontend -warn-long-function-bodies=1000' \
             > "$RUNNER_TEMP/build.log" 2>&1 &
           PID=$!
-          # Watchdog: if the build is still going after 40 min, record which
-          # files the compiler is stuck on, then stop it.
+          # Watchdog: no healthy file takes 12 min to compile. If one does,
+          # the optimizer is hung on it: record every file compiling for 5+ min
+          # and stop, so all hung files show up in one run. Hard cap 45 min.
+          # (macOS ps only has etime, [[dd-]hh:]mm:ss, so convert to seconds.)
           (
-            sleep 2400
-            if kill -0 $PID 2>/dev/null; then
-              ps -axo etime=,command= | grep -E "swift-frontend|swift-driver" | grep -v grep \
-                | sed -E 's#^ *([^ ]+) .*-primary-file ([^ ]+).*#\1 \2#' | cut -c1-200 | head -n 10 > "$RUNNER_TEMP/stuck.txt"
-              kill $PID
-            fi
+            START=$(date +%s)
+            while kill -0 $PID 2>/dev/null; do
+              sleep 30
+              ps -axo etime=,command= | grep swift-frontend | grep -v grep | awk '{
+                n = split($1, a, /[-:]/)
+                if ($1 ~ /-/) s = a[1]*86400 + a[2]*3600 + a[3]*60 + a[4]
+                else if (n == 3) s = a[1]*3600 + a[2]*60 + a[3]
+                else s = a[1]*60 + a[2]
+                f = ""
+                for (i = 2; i < NF; i++) if ($i == "-primary-file") f = f " " $(i+1)
+                print s f
+              }' > "$RUNNER_TEMP/procs.txt"
+              LONGEST=$(sort -n "$RUNNER_TEMP/procs.txt" | tail -n 1 | cut -d' ' -f1)
+              if [ "${LONGEST:-0}" -ge 720 ] || [ $(( $(date +%s) - START )) -ge 2700 ]; then
+                sort -rn "$RUNNER_TEMP/procs.txt" | awk '$1 >= 300' | head -n 10 \
+                  | sed -E "s#$GITHUB_WORKSPACE/##g" > "$RUNNER_TEMP/stuck.txt"
+                kill $PID
+                break
+              fi
+            done
           ) &
           WATCHDOG=$!
           wait $PID
           STATUS=$?
           kill $WATCHDOG 2>/dev/null
           if [ -s "$RUNNER_TEMP/stuck.txt" ]; then
-            echo "::error::Build ran over 40 min. Still compiling:"
+            echo "::error::Compiler hung (a file ran 12+ min, or the build hit 45 min). Files compiling for 5+ min:"
             cat "$RUNNER_TEMP/stuck.txt"
             sed -E 's#^(.*)$#::error::stuck: \1#' "$RUNNER_TEMP/stuck.txt" | head -n 8
           fi

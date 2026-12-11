@@ -7,6 +7,8 @@ import Foundation
 ///
 /// Most albums have no motion artwork; misses are cached for a week so the
 /// lookup runs once per album, not once per song.
+// Same shape as the files the Xcode 26 optimizer hung on (an actor that
+// JSON-codes a Codable cache), so it opts out too. It is network-bound.
 actor MotionArtworkService {
     static let shared = MotionArtworkService()
 
@@ -32,6 +34,7 @@ actor MotionArtworkService {
     }
 
     /// The best motion artwork URL (an HLS .m3u8) for this album, or nil.
+    @_optimize(none)
     func videoURL(album: String?, artist: String?) async -> URL? {
         guard let album = album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty,
               let artist = artist?.trimmingCharacters(in: .whitespacesAndNewlines), !artist.isEmpty
@@ -75,6 +78,7 @@ actor MotionArtworkService {
         let artistName: String?
     }
 
+    @_optimize(none)
     private static func lookUp(album: String, artist: String) async -> Motion? {
         let storefront = AppleMusicLinkService.storefront()
         guard var components = URLComponents(string: "https://itunes.apple.com/search") else { return nil }
@@ -106,6 +110,7 @@ actor MotionArtworkService {
         )
     }
 
+    @_optimize(none)
     private static func fetch(_ url: URL) async -> Data? {
         var request = URLRequest(url: url, timeoutInterval: 15)
         // The album page only includes the editorial video data for a browser.
@@ -122,6 +127,7 @@ actor MotionArtworkService {
     /// "motionDetailTall":{"previewFrame":{...},"video":"https://mvod...m3u8"}.
     /// The preview frame has no "video" key, so the first one after the key
     /// belongs to it.
+    @_optimize(none)
     static func videoURL(after key: String, in html: String) -> URL? {
         guard let keyRange = html.range(of: key) else { return nil }
         let window = html[keyRange.upperBound...].prefix(4000)
@@ -135,6 +141,7 @@ actor MotionArtworkService {
         return URL(string: raw)
     }
 
+    @_optimize(none)
     private static func bestMatch(album: String, artist: String, in results: [Result]) -> Result? {
         let wantAlbum = cleanAlbum(album)
         let wantArtist = AppleMusicLinkService.normalized(artist) ?? ""
@@ -155,6 +162,7 @@ actor MotionArtworkService {
     }
 
     /// Lowercased album name without " - EP", " - Single" or a bracketed suffix.
+    @_optimize(none)
     private static func cleanAlbum(_ name: String) -> String {
         var value = name
         for suffix in [" - EP", " - Single"] where value.hasSuffix(suffix) {
@@ -168,6 +176,7 @@ actor MotionArtworkService {
 
     // MARK: - Disk cache
 
+    @_optimize(none)
     private func loadDiskCacheIfNeeded() {
         guard !loadedFromDisk else { return }
         loadedFromDisk = true
@@ -176,6 +185,7 @@ actor MotionArtworkService {
         cache.merge(decoded) { current, _ in current }
     }
 
+    @_optimize(none)
     private func saveDiskCache() {
         guard let data = try? JSONEncoder().encode(cache) else { return }
         try? data.write(to: cacheFile, options: .atomic)
