@@ -51,6 +51,8 @@ jobs:
           set +e
           # Per-file compiles and a type-checker time limit, so a slow
           # expression fails with its file and line instead of hanging.
+          # -Onone: with -O, Xcode 26's optimizer hung for 40+ min on
+          # StatsStore.swift (upstream code). Still the Release config.
           xcodebuild build \
             -project Volta.xcodeproj \
             -scheme Volta \
@@ -65,6 +67,7 @@ jobs:
             CODE_SIGN_ENTITLEMENTS="" \
             DEVELOPMENT_TEAM="" \
             SWIFT_COMPILATION_MODE=singlefile \
+            SWIFT_OPTIMIZATION_LEVEL=-Onone \
             OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -solver-expression-time-threshold=120 -Xfrontend -warn-long-expression-type-checking=1000 -Xfrontend -warn-long-function-bodies=1000' \
             > "$RUNNER_TEMP/build.log" 2>&1 &
           PID=$!
@@ -74,8 +77,7 @@ jobs:
             sleep 2400
             if kill -0 $PID 2>/dev/null; then
               ps -axo etime=,command= | grep -E "swift-frontend|swift-driver" | grep -v grep \
-                | sed -E 's#.*(-primary-file|-o) ([^ ]+).*#\2#' | head -n 10 > "$RUNNER_TEMP/stuck.txt"
-              ps -axo etime=,comm= | sort -r | head -n 15 >> "$RUNNER_TEMP/stuck.txt"
+                | sed -E 's#^ *([^ ]+) .*-primary-file ([^ ]+).*#\1 \2#' | cut -c1-200 | head -n 10 > "$RUNNER_TEMP/stuck.txt"
               kill $PID
             fi
           ) &
