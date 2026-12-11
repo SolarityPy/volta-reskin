@@ -1226,6 +1226,7 @@ final class TapContext: AutoMixTransitionDSPContext {
     private var autoMixHighPassPreviousInput: [Float] = []
     private var autoMixHighPassPreviousOutput: [Float] = []
     private var autoMixLowPassPreviousOutput: [Float] = []
+    private let songEditDSP = SongEditDSP()
 
     init(bypassEffects: Bool = false, autoMixChannelID: UInt64 = 0) {
         self.bypassEffects = bypassEffects
@@ -1264,6 +1265,7 @@ final class TapContext: AutoMixTransitionDSPContext {
         autoMixHighPassPreviousInput = [Float](repeating: 0, count: channels)
         autoMixHighPassPreviousOutput = [Float](repeating: 0, count: channels)
         autoMixLowPassPreviousOutput = [Float](repeating: 0, count: channels)
+        songEditDSP.prepare(sampleRate: sampleRate)
         os_unfair_lock_lock(&pendingLock)
         pendingSettings = nil
         pendingAutoMixFilter = nil
@@ -1440,6 +1442,37 @@ final class TapContext: AutoMixTransitionDSPContext {
         }
     }
 
+    /// Song edit stage (bass shelf, reverb). Returns untouched when the
+    /// playing song has no bass or reverb edit.
+    private func processSongEdit(audioBufferList abl: UnsafeMutableAudioBufferListPointer, frames: Int) {
+        if abl.count >= 2, let left = abl[0].mData, let right = abl[1].mData {
+            let frameCount = min(
+                frames,
+                Int(abl[0].mDataByteSize) / MemoryLayout<Float>.size,
+                Int(abl[1].mDataByteSize) / MemoryLayout<Float>.size
+            )
+            songEditDSP.process(
+                left: left.assumingMemoryBound(to: Float.self),
+                right: right.assumingMemoryBound(to: Float.self),
+                stride: 1,
+                frames: frameCount
+            )
+        } else if abl.count == 1, let raw = abl[0].mData {
+            let bufferChannels = max(1, Int(abl[0].mNumberChannels))
+            let frameCount = min(
+                frames,
+                Int(abl[0].mDataByteSize) / MemoryLayout<Float>.size / bufferChannels
+            )
+            let samples = raw.assumingMemoryBound(to: Float.self)
+            songEditDSP.process(
+                left: samples,
+                right: bufferChannels >= 2 ? samples + 1 : samples,
+                stride: bufferChannels,
+                frames: frameCount
+            )
+        }
+    }
+
     func process(
         _ bufferList: UnsafeMutablePointer<AudioBufferList>,
         frames: Int,
@@ -1460,6 +1493,7 @@ final class TapContext: AutoMixTransitionDSPContext {
             resetEfficientState()
             sideHPPrevIn = 0
             sideHPPrevOut = 0
+            songEditDSP.reset()
             for index in autoMixHighPassPreviousInput.indices {
                 autoMixHighPassPreviousInput[index] = 0
                 autoMixHighPassPreviousOutput[index] = 0
@@ -1515,6 +1549,10 @@ final class TapContext: AutoMixTransitionDSPContext {
                     )
                 }
             }
+        }
+
+        if !bypassEffects {
+            processSongEdit(audioBufferList: abl, frames: frames)
         }
 
         guard mono || spatial else { return }

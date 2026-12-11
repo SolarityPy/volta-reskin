@@ -578,6 +578,8 @@ final class DownloadService: ObservableObject {
             mutedCompletionNotifications.insert(songID)
         }
         Task { await Self.progressThrottler.start(songID) }
+        // What you asked to download beats speculative prefetch of the queue.
+        PlaybackCacheService.shared.cancelPrefetches()
         prefetchArtwork(for: song, serverID: serverID)
         if UserDefaults.standard.bool(forKey: LyricsBulkDownloader.downloadWithSongsKey) {
             let sourceValue = UserDefaults.standard.string(forKey: "lyricsDownloadSource")
@@ -755,6 +757,18 @@ final class DownloadService: ObservableObject {
     // Label for progressive, length-unknown downloads.
     private nonisolated static let progressiveDownloadMethod = "Plex transcode"
 
+    // Sleeve: user downloads get their own connection pool instead of sharing
+    // URLSession.shared with streaming, the playback prefetcher and API calls.
+    // Queued behind those, a tap on Download could sit for 30 s with no sign.
+    nonisolated static let transferSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.httpMaximumConnectionsPerHost = 8
+        config.timeoutIntervalForRequest = 60
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
     private nonisolated static func downloadFileSuffix(for song: Song, client: any MusicService) -> String {
         // Progressive downloads use the transcode container extension.
         if client.downloadIsProgressive(for: song) {
@@ -839,14 +853,14 @@ final class DownloadService: ObservableObject {
             }
         }
         if let resumeData {
-            task = URLSession.shared.downloadTask(withResumeData: resumeData, completionHandler: completion)
+            task = DownloadService.transferSession.downloadTask(withResumeData: resumeData, completionHandler: completion)
         } else {
             var req = URLRequest(url: url)
             // Plex's transcoder needs identity headers; others no-op.
             for (k, v) in client?.mediaRequestHeaders() ?? [:] {
                 req.setValue(v, forHTTPHeaderField: k)
             }
-            task = URLSession.shared.downloadTask(with: req, completionHandler: completion)
+            task = DownloadService.transferSession.downloadTask(with: req, completionHandler: completion)
         }
 
         activeTasks[songID] = task
@@ -1015,7 +1029,7 @@ final class DownloadService: ObservableObject {
             req.cachePolicy = .reloadIgnoringLocalCacheData
             req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
 
-            let (data, response) = try await URLSession.shared.data(for: req)
+            let (data, response) = try await DownloadService.transferSession.data(for: req)
             guard let http = response as? HTTPURLResponse else { throw SegmentError.badResponse }
             guard http.statusCode == 206 else { throw SegmentError.rangeNotSupported }
             try data.write(to: parts[i], options: .atomic)

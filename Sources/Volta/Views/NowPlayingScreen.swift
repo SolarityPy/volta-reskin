@@ -41,6 +41,8 @@ struct NowPlayingScreen: View {
     @State private var showAudioSignalPath = false
     @State private var showVisualizer = false
     @State private var showEqualizer = false
+    @State private var showSongEdit = false
+    @ObservedObject private var songEdits = SongEditStore.shared
     // Shared scrub state for bar and time labels.
     @State private var scrubbing = false
     @State private var scrubTime: TimeInterval = 0
@@ -287,6 +289,9 @@ struct NowPlayingScreen: View {
         }
         .sheet(isPresented: $showAudioSignalPath) {
             AudioSignalPathSheet(song: audio.currentSong, isTranscoding: audio.currentPlaybackUsesTranscode)
+        }
+        .sheet(isPresented: $showSongEdit) {
+            SongEditSheet(songTitle: audio.currentSong?.title ?? "Edit")
         }
         .sheet(isPresented: $showEqualizer) {
             NavigationStack { EqualizerView() }
@@ -2197,12 +2202,22 @@ struct NowPlayingScreen: View {
         let formatLabel: String? = audio.currentPlaybackUsesTranscode
             ? losslessStatus?.title
             : (formatLine(for: audio.currentSong) ?? losslessStatus?.title)
+        let editLabel = songEditSummary(songEdits.currentEdit)
         return HStack {
             timeText(formatTime(t))
                 .fontWeight(.semibold)
                 .foregroundStyle(Theme.primaryText)
             Spacer()
-            if let formatLabel, showLosslessBadge {
+            if let editLabel {
+                Button { showSongEdit = true } label: {
+                    Text(editLabel)
+                        .foregroundStyle(playerAccent)
+                        .lineLimit(1)
+                        .frame(height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else if let formatLabel, showLosslessBadge {
                 Button { showLosslessInfo = true } label: {
                     Text(formatLabel)
                         .lineLimit(1)
@@ -2231,6 +2246,16 @@ struct NowPlayingScreen: View {
         .foregroundStyle(Theme.secondaryText)
         // Fixed line height so the format text can't shift the time labels.
         .frame(height: 22)
+    }
+
+    /// "0.85x, reverb" when the playing song has an edit.
+    private func songEditSummary(_ edit: SongEdit) -> String? {
+        guard !edit.isNeutral else { return nil }
+        var parts: [String] = []
+        if edit.changesSpeed { parts.append(String(format: "%.2fx", edit.speed)) }
+        if edit.bassDB >= 0.05 { parts.append("bass") }
+        if edit.reverb >= 0.005 { parts.append("reverb") }
+        return parts.joined(separator: ", ")
     }
 
     private func timeText(_ value: String) -> some View {
@@ -2321,6 +2346,13 @@ struct NowPlayingScreen: View {
     // Everything the old five-icon row and the old title menu did, as one menu.
     private var playerMoreMenu: some View {
         Menu {
+            Button { showSongEdit = true } label: {
+                Label(
+                    songEdits.currentEdit.isNeutral ? "Edit this song" : "Edit this song (edited)",
+                    systemImage: "dial.medium"
+                )
+            }
+            Divider()
             currentSongRatingMenuItem
             Button {
                 if let s = audio.currentSong { tasteStore.toggleDislike(s.id) }
