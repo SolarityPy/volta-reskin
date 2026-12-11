@@ -198,6 +198,10 @@ struct NowPlayingScreen: View {
             ZStack {
                 fixedPlayerBackground(in: rootGeometry.size)
 
+                if usesFullScreenArtwork {
+                    fullScreenArtworkLayer(in: rootGeometry.size)
+                }
+
                 if isPhoneLandscape {
                     phoneLandscapeLayout
                 } else if sizeClass == .regular {
@@ -287,9 +291,6 @@ struct NowPlayingScreen: View {
         .sheet(isPresented: $showEqualizer) {
             NavigationStack { EqualizerView() }
                 .preferredColorScheme(Theme.colorScheme)
-        }
-        .fullScreenCover(isPresented: $showVisualizer) {
-            AudioReactiveVisualizerScreen(audio: audio)
         }
         .confirmationDialog(
             audio.currentSong?.artist ?? "",
@@ -402,6 +403,53 @@ struct NowPlayingScreen: View {
             .reportPlayerDismissDebugFrame(.surface)
     }
 
+    // MARK: - Full-screen artwork (phone portrait)
+
+    private var usesFullScreenArtwork: Bool {
+        !isPhoneLandscape && sizeClass != .regular
+    }
+
+    /// 0 on Now Playing, 1 once queue or lyrics has taken over the stage.
+    /// Driven by the animated tab progress, so fades follow the hero motion.
+    private var stageCoverage: CGFloat {
+        min(1, max(queueTransitionProgress, lyricsTransitionProgress))
+    }
+
+    private func fullScreenArtworkLayer(in size: CGSize) -> some View {
+        let width = size.width + stableSafeAreaInsets.leading + stableSafeAreaInsets.trailing
+        let height = size.height + stableSafeAreaInsets.top + stableSafeAreaInsets.bottom
+        let centerX = (size.width + stableSafeAreaInsets.trailing - stableSafeAreaInsets.leading) / 2
+        let centerY = (size.height + stableSafeAreaInsets.bottom - stableSafeAreaInsets.top) / 2
+
+        return FullScreenPlayerArtwork(
+            album: audio.currentSong?.album,
+            artist: audio.currentSong?.albumArtist ?? audio.currentSong?.artist,
+            stillImage: audio.currentArtwork,
+            animatedImage: audio.currentLiveArtwork?.animatedImage,
+            isActive: activeTab == .nowPlaying && !hidesArtworkForDismissal
+        )
+        .frame(width: width, height: height)
+        .position(x: centerX, y: centerY)
+        .opacity(1 - stageCoverage)
+        .id(audio.currentSong?.albumId ?? audio.currentSong?.album ?? audio.currentSong?.id)
+        .transition(.opacity)
+        .animation(trackChangeAnimation, value: audio.currentSong?.albumId ?? audio.currentSong?.album)
+        .allowsHitTesting(false)
+    }
+
+    private static func portraitControlsHeight(for height: CGFloat) -> CGFloat {
+        min(320, max(280, height * 0.37))
+    }
+
+    private static func portraitStageHeight(for height: CGFloat) -> CGFloat {
+        max(0, height - 24 - portraitControlsHeight(for: height))
+    }
+
+    /// Where the title block sits on Now Playing: just above the scrubber.
+    private static func fullScreenInfoY(stageHeight: CGFloat) -> CGFloat {
+        max(0, stageHeight - 84)
+    }
+
     private var playerDismissViewportHeight: CGFloat {
         let windowHeight = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
@@ -414,8 +462,8 @@ struct NowPlayingScreen: View {
     @ViewBuilder
     private var phoneLayout: some View {
         GeometryReader { geo in
-            let controlsHeight = min(320, max(280, geo.size.height * 0.37))
-            let stageHeight = max(0, geo.size.height - 24 - controlsHeight)
+            let controlsHeight = Self.portraitControlsHeight(for: geo.size.height)
+            let stageHeight = Self.portraitStageHeight(for: geo.size.height)
 
             ZStack(alignment: .top) {
                 VStack(spacing: 0) {
@@ -456,7 +504,9 @@ struct NowPlayingScreen: View {
                     // Solid mode retains the exact 1.3.1 lower surface. In
                     // gradient mode, keep it transparent so the same gradient
                     // continues through the controls without a color seam.
-                    .background(usesDynamicPlayerBackground ? Color.clear : playerBackgroundFadeColor)
+                    // Clear over the full-screen cover; solid once queue or
+                    // lyrics covers the stage.
+                    .background(playerBackgroundFadeColor.opacity(stageCoverage))
                     .zIndex(5)
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
@@ -521,7 +571,7 @@ struct NowPlayingScreen: View {
         // The invisible standard scaffold is deliberately used for both cover
         // styles. A live artwork arriving can no longer move the scrubber.
         let standardInfoY = standardSide + 50
-        let sourceInfoY = prefersFullBleedCover ? width - 2 : standardInfoY
+        let sourceInfoY = Self.fullScreenInfoY(stageHeight: Self.portraitStageHeight(for: geo.size.height))
         let compactSourceInfoY = targetY + compactSide + 12
         let trackInfoY = interpolate(sourceInfoY, compactSourceInfoY, artworkProgress)
         let queueTravel = max(0, standardSide - compactSide)
@@ -587,7 +637,9 @@ struct NowPlayingScreen: View {
                             onArtworkFrameChange(frame)
                         }
                         .reportPlayerDismissDebugFrame(.artwork)
-                        .opacity(hidesArtworkForDismissal ? 0 : transitionHeaderOpacity)
+                        // On Now Playing the full-screen cover stands in for
+                        // this one; it fades in as it shrinks into the header.
+                        .opacity(hidesArtworkForDismissal ? 0 : transitionHeaderOpacity * smoothStep(progress, from: 0, to: 0.3))
                         .id(audio.currentSong?.id)
                         .transition(trackChangeTransition)
                         .animation(trackChangeAnimation, value: audio.currentSong?.id)
@@ -672,8 +724,7 @@ struct NowPlayingScreen: View {
             smoothStep(progress, from: 0, to: 0.30)
         )
 
-        let standardInfoY = standardSide + 50
-        let sourceInfoY = prefersFullBleedCover ? width - 2 : standardInfoY
+        let sourceInfoY = Self.fullScreenInfoY(stageHeight: stageHeight)
         let compactSourceInfoY = targetY + compactSide + 8
         let trackInfoY = interpolate(sourceInfoY, compactSourceInfoY, artworkProgress)
         let bodyTravel = max(0, standardSide - compactSide)
@@ -718,7 +769,7 @@ struct NowPlayingScreen: View {
                     onArtworkFrameChange(frame)
                 }
                 .reportPlayerDismissDebugFrame(.artwork)
-                .opacity(hidesArtworkForDismissal ? 0 : 1)
+                .opacity(hidesArtworkForDismissal ? 0 : smoothStep(progress, from: 0, to: 0.3))
                 .id(audio.currentSong?.id)
                 .transition(trackChangeTransition)
                 .animation(trackChangeAnimation, value: audio.currentSong?.id)
@@ -2299,9 +2350,6 @@ struct NowPlayingScreen: View {
             Button { showEqualizer = true } label: {
                 Label("Equalizer", systemImage: "slider.vertical.3")
             }
-            Button { showVisualizer = true } label: {
-                Label("Visualizer", systemImage: Symbols.visualizer)
-            }
             Divider()
             Button {
                 if let s = audio.currentSong { audio.playNext(s) }
@@ -2429,10 +2477,8 @@ struct NowPlayingScreen: View {
             OutputRouteButton()
 
         case .visualizer:
-            Button { showVisualizer = true } label: {
-                quickActionIcon(Symbols.visualizer)
-            }
-            .accessibilityLabel("Visualizer")
+            // Sleeve: the visualizer is gone.
+            EmptyView()
 
         case .sleepTimer:
             sleepTimerMenu
