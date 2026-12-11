@@ -1,0 +1,134 @@
+name: Build unsigned IPA
+
+# Builds Volta for iOS devices without code signing and uploads an unsigned
+# .ipa as a workflow artifact. Sign it yourself when sideloading
+# (SideStore, AltStore, Sideloadly or xtool).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build IPA
+    # The project is objectVersion 77 / LastUpgradeCheck 2630 and Package.swift
+    # links against the iOS 26.x SDK, so it needs Xcode 26.
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select Xcode 26
+        run: |
+          ls -d /Applications/Xcode_26*.app || true
+          XCODE=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -n 1)
+          if [ -z "$XCODE" ]; then echo "No Xcode 26 on this runner" >&2; exit 1; fi
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          xcrun swift --version
+
+      - name: Resolve packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project Volta.xcodeproj \
+            -scheme Volta \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm"
+
+      - name: Build (unsigned)
+        run: |
+          set +e
+          # Per-file compiles and a type-checker time limit, so a slow
+          # expression fails with its file and line instead of hanging.
+          # -Onone: with -O, Xcode 26's optimizer hung for 40+ min on
+          # StatsStore.swift (upstream code). Still the Release config.
+          xcodebuild build \
+            -project Volta.xcodeproj \
+            -scheme Volta \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            SWIFT_COMPILATION_MODE=singlefile \
+            SWIFT_OPTIMIZATION_LEVEL=-Onone \
+            OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -solver-expression-time-threshold=120 -Xfrontend -warn-long-expression-type-checking=1000 -Xfrontend -warn-long-function-bodies=1000' \
+            > "$RUNNER_TEMP/build.log" 2>&1 &
+          PID=$!
+          # Watchdog: if the build is still going after 40 min, record which
+          # files the compiler is stuck on, then stop it.
+          (
+            sleep 2400
+            if kill -0 $PID 2>/dev/null; then
+              ps -axo etime=,command= | grep -E "swift-frontend|swift-driver" | grep -v grep \
+                | sed -E 's#^ *([^ ]+) .*-primary-file ([^ ]+).*#\1 \2#' | cut -c1-200 | head -n 10 > "$RUNNER_TEMP/stuck.txt"
+              kill $PID
+            fi
+          ) &
+          WATCHDOG=$!
+          wait $PID
+          STATUS=$?
+          kill $WATCHDOG 2>/dev/null
+          if [ -s "$RUNNER_TEMP/stuck.txt" ]; then
+            echo "::error::Build ran over 40 min. Still compiling:"
+            cat "$RUNNER_TEMP/stuck.txt"
+            sed -E 's#^(.*)$#::error::stuck: \1#' "$RUNNER_TEMP/stuck.txt" | head -n 8
+          fi
+          # Slow type-checking (over 1 s) shows as warnings.
+          grep -E "^/.+:[0-9]+:[0-9]+: warning: .*(type-check|took [0-9]+ms)" "$RUNNER_TEMP/build.log" | sort -u | head -n 10 \
+            | sed -E "s#^$GITHUB_WORKSPACE/##" \
+            | sed -E 's#^([^:]+):([0-9]+):([0-9]+): warning: (.*)$#::warning file=\1,line=\2,col=\3::\4#'
+
+          tail -n 40 "$RUNNER_TEMP/build.log"
+          # Turn compiler errors into annotations so they show on the check run.
+          grep -E "^/.+:[0-9]+:[0-9]+: error: " "$RUNNER_TEMP/build.log" | sort -u | head -n 50 \
+            | sed -E "s#^$GITHUB_WORKSPACE/##" \
+            | sed -E 's#^([^:]+):([0-9]+):([0-9]+): error: (.*)$#::error file=\1,line=\2,col=\3::\4#'
+          grep -E "^(error|xcodebuild: error|ld: |clang: error)" "$RUNNER_TEMP/build.log" | sort -u | head -n 20 \
+            | sed -E 's#^(.*)$#::error::\1#'
+          exit $STATUS
+
+      - name: Package IPA
+        run: |
+          APP="$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/Volta.app"
+          test -d "$APP"
+          ls "$APP" "$APP/PlugIns" "$APP/Frameworks" 2>/dev/null || true
+          SHORT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" 2>/dev/null || echo 0)
+          NAME="Volta-${SHORT}-${GITHUB_SHA::7}-unsigned.ipa"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/$NAME" Payload)
+          ls -lh "$GITHUB_WORKSPACE/$NAME"
+          echo "IPA_NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.IPA_NAME }}
+          path: ${{ env.IPA_NAME }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
