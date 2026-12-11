@@ -56,6 +56,8 @@ final class AppState: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
 
     private init() {
+        // Per-song edits (speed, bass, reverb) follow the playing song.
+        SongEditStore.shared.attach(to: audioPlayer)
         // `currentTime` advances throughout playback. Relaying AudioPlayer's
         // unfiltered objectWillChange here invalidates every AppState consumer
         // (including hidden tabs and player stages) for each clock update.

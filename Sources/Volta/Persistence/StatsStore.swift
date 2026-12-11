@@ -19,6 +19,7 @@ struct PlayEvent: Codable, Identifiable, Sendable {
     var genre: String?
     var timestamp: Date    // when the play completed
 
+    @_optimize(none)
     init(song: Song, timestamp: Date = .now) {
         id = UUID()
         songID = song.id
@@ -54,11 +55,13 @@ private actor StatsPersistence {
     private var realGeneration: UInt64 = 0
     private var fakeGeneration: UInt64 = 0
 
+    @_optimize(none)
     init(fileURL: URL, fakeFileURL: URL) {
         self.fileURL = fileURL
         self.fakeFileURL = fakeFileURL
     }
 
+    @_optimize(none)
     func load(fakeEnabled: Bool) -> StatsLoadResult {
         let startedAt = Date()
         let realData = try? Data(contentsOf: fileURL)
@@ -74,32 +77,36 @@ private actor StatsPersistence {
         )
     }
 
+    @_optimize(none)
     func saveReal(_ events: [PlayEvent], generation: UInt64) -> StatsWriteResult? {
         guard generation >= realGeneration else { return nil }
         realGeneration = generation
         return save(events, to: fileURL)
     }
 
+    @_optimize(none)
     func saveFake(_ events: [PlayEvent], generation: UInt64) -> StatsWriteResult? {
         guard generation >= fakeGeneration else { return nil }
         fakeGeneration = generation
         return save(events, to: fakeFileURL)
     }
 
+    @_optimize(none)
     func removeFake(generation: UInt64) -> StatsWriteResult? {
         guard generation >= fakeGeneration else { return nil }
         fakeGeneration = generation
         let startedAt = Date()
-        do {
-            try FileManager.default.removeItem(at: fakeFileURL)
-        } catch CocoaError.fileNoSuchFile {
-            // Already absent.
-        } catch {
-            return StatsWriteResult(succeeded: false, bytes: 0, duration: Date().timeIntervalSince(startedAt))
+        if FileManager.default.fileExists(atPath: fakeFileURL.path) {
+            do {
+                try FileManager.default.removeItem(at: fakeFileURL)
+            } catch {
+                return StatsWriteResult(succeeded: false, bytes: 0, duration: Date().timeIntervalSince(startedAt))
+            }
         }
         return StatsWriteResult(succeeded: true, bytes: 0, duration: Date().timeIntervalSince(startedAt))
     }
 
+    @_optimize(none)
     private func save(_ events: [PlayEvent], to url: URL) -> StatsWriteResult {
         let startedAt = Date()
         guard let data = try? JSONEncoder().encode(events) else {
@@ -126,6 +133,8 @@ private actor StatsPersistence {
     }
 }
 
+// Every function here is @_optimize(none): Xcode 26's optimizer hung for
+// 40+ min on this file with -O, while the rest of the app builds optimized.
 // Persists play events asynchronously. Synchronous readers return an in-memory
 // snapshot only; they never wait for disk or JSON work.
 final class StatsStore: @unchecked Sendable {
@@ -143,6 +152,7 @@ final class StatsStore: @unchecked Sendable {
     private var persistedBytes = 0
     private var fakePersistedBytes = 0
 
+    @_optimize(none)
     init() {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Volta", isDirectory: true)
@@ -150,9 +160,21 @@ final class StatsStore: @unchecked Sendable {
         let fakeFileURL = support.appendingPathComponent("play_events_fake.json")
         let persistence = StatsPersistence(fileURL: fileURL, fakeFileURL: fakeFileURL)
         self.persistence = persistence
-        Task.detached(priority: .utility) { [weak self, persistence] in
-            let loaded = await persistence.load(fakeEnabled: self?.fakeEnabled ?? false)
-            guard let self else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            await self?.finishInitialLoad()
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.flush()
+        }
+    }
+
+    @_optimize(none)
+    private func finishInitialLoad() async {
+            let loaded = await persistence.load(fakeEnabled: fakeEnabled)
             self.lock.withLock {
                 if self.realGeneration == 0 {
                     self.realEvents = loaded.realEvents
@@ -182,21 +204,15 @@ final class StatsStore: @unchecked Sendable {
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: .playEventRecorded, object: nil)
             }
-        }
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.willResignActiveNotification,
-            object: nil,
-            queue: nil
-        ) { [weak self] _ in
-            self?.flush()
-        }
     }
 
+    @_optimize(none)
     func flush() {
         let snapshot = lock.withLock { (events: realEvents, generation: realGeneration) }
         scheduleRealSave(snapshot.events, generation: snapshot.generation)
     }
 
+    @_optimize(none)
     func record(_ event: PlayEvent) {
         let snapshot = lock.withLock { () -> (events: [PlayEvent], generation: UInt64) in
             realEvents.append(event)
@@ -212,9 +228,15 @@ final class StatsStore: @unchecked Sendable {
 
     // MARK: - Fake stats (screenshot mode)
 
+    @_optimize(none)
     func setFakeStats(_ enabled: Bool, songPool: [Song]) {
         Task.detached(priority: .utility) { [weak self] in
-            guard let self else { return }
+            self?.applyFakeStats(enabled, songPool: songPool)
+        }
+    }
+
+    @_optimize(none)
+    private func applyFakeStats(_ enabled: Bool, songPool: [Song]) {
             if enabled {
                 let events = FakeStatsGenerator.generate(pool: songPool)
                 let generation = self.lock.withLock { () -> UInt64 in
@@ -235,19 +257,21 @@ final class StatsStore: @unchecked Sendable {
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: .playEventRecorded, object: nil)
             }
-        }
     }
 
     // MARK: - Read (in-memory snapshots only)
 
+    @_optimize(none)
     func allEvents() -> [PlayEvent] {
         lock.withLock { fakeEnabled ? fakeEvents : realEvents }
     }
 
+    @_optimize(none)
     func storageSizeBytes() -> Int {
         lock.withLock { fakeEnabled ? fakePersistedBytes : persistedBytes }
     }
 
+    @_optimize(none)
     func clearAll() {
         let action = lock.withLock { () -> (real: [PlayEvent]?, realGeneration: UInt64, fakeGeneration: UInt64) in
             if fakeEnabled {
@@ -271,45 +295,66 @@ final class StatsStore: @unchecked Sendable {
         }
     }
 
+    @_optimize(none)
     func events(from start: Date, to end: Date) -> [PlayEvent] {
         allEvents().filter { $0.timestamp >= start && $0.timestamp <= end }
     }
 
+    @_optimize(none)
     private func scheduleRealSave(_ events: [PlayEvent], generation requestedGeneration: UInt64? = nil) {
         let generation = requestedGeneration ?? lock.withLock { realGeneration }
         let persistence = self.persistence
         Task.detached(priority: .utility) { [weak self, persistence] in
-            guard let result = await persistence.saveReal(events, generation: generation) else { return }
-            guard let self else { return }
-            self.lock.withLock { self.persistedBytes = result.bytes }
-            self.logSlowSave(result, operation: "Stats persistence", count: events.count)
+            let result = await persistence.saveReal(events, generation: generation)
+            self?.didSaveReal(result, count: events.count)
         }
     }
 
+    @_optimize(none)
+    private func didSaveReal(_ result: StatsWriteResult?, count: Int) {
+        guard let result else { return }
+        lock.withLock { persistedBytes = result.bytes }
+        logSlowSave(result, operation: "Stats persistence", count: count)
+    }
+
+    @_optimize(none)
     private func scheduleFakeSave(_ events: [PlayEvent], generation: UInt64) {
         let persistence = self.persistence
         Task.detached(priority: .utility) { [weak self, persistence] in
-            guard let result = await persistence.saveFake(events, generation: generation) else { return }
-            guard let self else { return }
-            self.lock.withLock { self.fakePersistedBytes = result.bytes }
-            self.logSlowSave(result, operation: "Fake stats persistence", count: events.count)
+            let result = await persistence.saveFake(events, generation: generation)
+            self?.didSaveFake(result, count: events.count)
         }
     }
 
+    @_optimize(none)
+    private func didSaveFake(_ result: StatsWriteResult?, count: Int) {
+        guard let result else { return }
+        lock.withLock { fakePersistedBytes = result.bytes }
+        logSlowSave(result, operation: "Fake stats persistence", count: count)
+    }
+
+    @_optimize(none)
     private func scheduleFakeRemoval(generation: UInt64) {
         let persistence = self.persistence
         Task.detached(priority: .utility) { [weak self, persistence] in
-            guard let result = await persistence.removeFake(generation: generation) else { return }
-            guard let self else { return }
-            self.lock.withLock { self.fakePersistedBytes = 0 }
-            self.logSlowSave(result, operation: "Fake stats removal", count: 0)
+            let result = await persistence.removeFake(generation: generation)
+            self?.didRemoveFake(result)
         }
     }
 
+    @_optimize(none)
+    private func didRemoveFake(_ result: StatsWriteResult?) {
+        guard let result else { return }
+        lock.withLock { fakePersistedBytes = 0 }
+        logSlowSave(result, operation: "Fake stats removal", count: 0)
+    }
+
+    @_optimize(none)
     private func refreshWidgetInBackground() {
         WidgetSnapshotManager.refreshListening()
     }
 
+    @_optimize(none)
     private func logSlowSave(_ result: StatsWriteResult, operation: String, count: Int) {
         guard result.duration >= 0.1 else { return }
         AppLogger.shared.log(

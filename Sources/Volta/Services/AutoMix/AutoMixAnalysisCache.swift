@@ -1,5 +1,7 @@
 import Foundation
 
+// Xcode 26's optimizer hung 35+ min on this file with -O (like StatsStore),
+// so every function here opts out. It is disk I/O; speed is unaffected.
 actor AutoMixAnalysisCache {
     static let shared = AutoMixAnalysisCache()
 
@@ -9,6 +11,7 @@ actor AutoMixAnalysisCache {
     private let maximumEntryCount = 2_000
     private let maximumBytes = 160 * 1_048_576
 
+    @_optimize(none)
     init(baseDirectory: URL? = nil) {
         let root = baseDirectory
             ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -19,6 +22,7 @@ actor AutoMixAnalysisCache {
         )
     }
 
+    @_optimize(none)
     func load(trackID: String, fingerprint: String) -> AutoMixTrackAnalysis? {
         let url = entryURL(trackID: trackID, fingerprint: fingerprint)
         guard let data = try? Data(contentsOf: url),
@@ -32,6 +36,7 @@ actor AutoMixAnalysisCache {
         return analysis
     }
 
+    @_optimize(none)
     func store(_ analysis: AutoMixTrackAnalysis) {
         guard analysis.analysisVersion == AutoMixTrackAnalysis.currentVersion,
               !analysis.trackID.isEmpty,
@@ -53,6 +58,7 @@ actor AutoMixAnalysisCache {
         }
     }
 
+    @_optimize(none)
     func removeAll() {
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.createDirectory(
@@ -61,11 +67,13 @@ actor AutoMixAnalysisCache {
         )
     }
 
+    @_optimize(none)
     private func entryURL(trackID: String, fingerprint: String) -> URL {
         let key = Crypto.md5Hex("\(AutoMixTrackAnalysis.currentVersion)|\(trackID)|\(fingerprint)")
         return directory.appendingPathComponent("\(key).json")
     }
 
+    @_optimize(none)
     private func pruneIfNeeded() {
         guard let urls = try? FileManager.default.contentsOfDirectory(
             at: directory,

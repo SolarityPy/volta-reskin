@@ -414,6 +414,7 @@ final class AudioPlayer: ObservableObject {
         addInterruptionObserver()
         addRouteChangeObserver()
         addStallObserver()
+        addSongEditRateObservers()
         NotificationCenter.default.addObserver(forName: .equalizerToggled, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let item = self.player.currentItem else { return }
@@ -447,6 +448,10 @@ final class AudioPlayer: ObservableObject {
         }
         if requiresTimePitchProcessing {
             item.audioTimePitchAlgorithm = .spectral
+        } else {
+            // Song edits change speed by resampling (pitch follows, like a
+            // record). At rate 1 nothing is resampled.
+            item.audioTimePitchAlgorithm = .varispeed
         }
         return item
     }
@@ -458,7 +463,9 @@ final class AudioPlayer: ObservableObject {
             if visualizerActive { return .effectsBypassed }
             return transitionActive ? .transitionOnly : .none
         }
-        if EqualizerEngine.shared.isAnyEffectActive { return .effectsAllowed }
+        if EqualizerEngine.shared.isAnyEffectActive || SongEditDSPState.shared.wantsTap {
+            return .effectsAllowed
+        }
         if visualizerActive { return .effectsBypassed }
         return transitionActive ? .transitionOnly : .none
     }
@@ -4181,6 +4188,58 @@ final class AudioPlayer: ObservableObject {
         }
     }
 
+    // MARK: - Song edits (speed)
+
+    private var songEditRate: Float = 1
+    private var songEditRateObservers: [NSObjectProtocol] = []
+
+    /// Rate for the playing song's edit. Paused players stay paused; play()
+    /// picks it up through defaultRate.
+    func applySongEditSpeed(_ speed: Double) {
+        let rate = Float(min(SongEdit.speedRange.upperBound, max(SongEdit.speedRange.lowerBound, speed)))
+        songEditRate = rate
+        primaryPlayer.defaultRate = rate
+        secondaryPlayer.defaultRate = rate
+        enforceSongEditRate(on: player)
+        updateNowPlayingRate()
+    }
+
+    private func enforceSongEditRate(on target: AVPlayer) {
+        guard target === player,
+              target.rate > 0,
+              !isTransitioning,
+              abs(target.rate - songEditRate) > 0.001 else { return }
+        target.rate = songEditRate
+    }
+
+    /// Many paths resume with rate = 1; this puts the edit's rate back.
+    private func addSongEditRateObservers() {
+        for target in [primaryPlayer, secondaryPlayer] {
+            let token = NotificationCenter.default.addObserver(
+                forName: AVPlayer.rateDidChangeNotification,
+                object: target,
+                queue: .main
+            ) { [weak self, weak target] _ in
+                Task { @MainActor in
+                    guard let self, let target else { return }
+                    self.enforceSongEditRate(on: target)
+                }
+            }
+            songEditRateObservers.append(token)
+        }
+    }
+
+    private func updateNowPlayingRate() {
+        let center = MPNowPlayingInfoCenter.default()
+        guard var info = center.nowPlayingInfo else { return }
+        info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? Double(songEditRate) : 0.0
+        let elapsed = player.currentTime().seconds
+        if elapsed.isFinite {
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
+        }
+        center.nowPlayingInfo = info
+    }
+
     private func addStallObserver() {
         NotificationCenter.default.addObserver(
             forName: .AVPlayerItemPlaybackStalled,
@@ -4303,7 +4362,7 @@ final class AudioPlayer: ObservableObject {
             MPMediaItemPropertyTitle: song.title,
             MPMediaItemPropertyArtist: song.artist ?? "",
             MPMediaItemPropertyAlbumTitle: song.album ?? "",
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(songEditRate) : 0.0,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
         ]
         if let dur = song.duration { info[MPMediaItemPropertyPlaybackDuration] = Double(dur) }
