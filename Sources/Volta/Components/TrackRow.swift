@@ -388,7 +388,18 @@ private struct DownloadStateIndicator: View {
     let song: Song
 
     var body: some View {
-        let state = DownloadService.shared.state(for: song)
+        DownloadStateIndicatorContent(item: DownloadService.shared.stateObject(for: song))
+    }
+}
+
+// Observes the song's own state, so the ring appears the moment you tap
+// Download and moves with progress (before, it only redrew when the
+// surrounding list happened to refresh).
+private struct DownloadStateIndicatorContent: View {
+    @ObservedObject var item: DownloadItemState
+
+    var body: some View {
+        let state = item.state
         switch state {
         case .notDownloaded:
             EmptyView()
