@@ -284,6 +284,7 @@ enum AntraError: Error {
     case badURL
     case unreachable
     case server(Int)
+    case denied
     case badResponse
 }
 
@@ -292,6 +293,39 @@ struct AntraClient: Sendable {
     static let baseURLKey = "antraBaseURL"
 
     let baseURL: URL
+
+    // Cloudflare Access service token, for when Antra sits behind a public
+    // hostname instead of the tailnet. Both empty means no extra headers.
+    static let accessClientIDKey = "antraAccessClientID"
+    private static let accessSecretAccount = "antra-access-client-secret"
+
+    static var accessClientID: String {
+        (UserDefaults.standard.string(forKey: accessClientIDKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static var accessClientSecret: String {
+        (KeychainService.password(for: accessSecretAccount) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func saveAccessClientSecret(_ secret: String) {
+        let trimmed = secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            _ = KeychainService.delete(for: accessSecretAccount)
+        } else {
+            _ = KeychainService.save(password: trimmed, for: accessSecretAccount)
+        }
+    }
+
+    /// Adds the Access headers when a token is set.
+    static func authorize(_ request: inout URLRequest) {
+        let id = accessClientID
+        let secret = accessClientSecret
+        guard !id.isEmpty, !secret.isEmpty else { return }
+        request.setValue(id, forHTTPHeaderField: "CF-Access-Client-Id")
+        request.setValue(secret, forHTTPHeaderField: "CF-Access-Client-Secret")
+    }
 
     static var savedBaseURLString: String {
         let saved = UserDefaults.standard.string(forKey: baseURLKey)?
@@ -353,6 +387,7 @@ struct AntraClient: Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = timeout
+        Self.authorize(&request)
         if method != "GET" {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body ?? [String: String]())
@@ -367,8 +402,14 @@ struct AntraClient: Sendable {
             if let urlError = error as? URLError, urlError.code == .cancelled { throw CancellationError() }
             throw AntraError.unreachable
         }
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw AntraError.server(http.statusCode)
+        if let http = response as? HTTPURLResponse {
+            // Cloudflare Access answers with a login page when the token is
+            // missing or wrong.
+            if http.statusCode == 401 || http.statusCode == 403
+                || (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased().contains("text/html") {
+                throw AntraError.denied
+            }
+            if !(200...299).contains(http.statusCode) { throw AntraError.server(http.statusCode) }
         }
         return data
     }
@@ -582,6 +623,7 @@ final class AntraStore: ObservableObject {
         var request = URLRequest(url: url)
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 45
+        AntraClient.authorize(&request)
         let (bytes, response) = try await AntraClient.eventSession.bytes(for: request)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw AntraError.server(http.statusCode)
@@ -775,6 +817,8 @@ final class AntraStore: ObservableObject {
         switch error {
         case AntraError.unreachable, AntraError.badURL:
             return "Can't reach Antra. Is Tailscale on?"
+        case AntraError.denied:
+            return "Antra's address refused the request. Check the Cloudflare Access token in Antra settings."
         case AntraError.server(let code):
             return "Antra answered with an error (\(code))."
         default:

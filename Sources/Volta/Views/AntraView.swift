@@ -93,7 +93,9 @@ struct AntraView: View {
 
     private var unreachableBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Can't reach Antra. Is Tailscale on?")
+            Text(AntraClient.accessClientID.isEmpty
+                 ? "Can't reach Antra. Is Tailscale on?"
+                 : "Can't reach Antra. Check the address and the Access token.")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.primaryText)
             Text(AntraClient.savedBaseURLString)
@@ -672,6 +674,8 @@ struct AntraSearchPrompt: View {
 struct AntraSettingsView: View {
     @AppStorage(AntraClient.baseURLKey) private var savedURL = ""
     @State private var text = ""
+    @AppStorage(AntraClient.accessClientIDKey) private var accessClientID = ""
+    @State private var accessSecret = ""
     @State private var testResult: String?
     @State private var isTesting = false
     @ObservedObject private var store = AntraStore.shared
@@ -688,6 +692,7 @@ struct AntraSettingsView: View {
                         .foregroundStyle(Theme.primaryText)
                         .onSubmit { save() }
                     Button(isTesting ? "Checking" : "Check connection") {
+                        saveSecret()
                         save()
                         test()
                     }
@@ -711,6 +716,23 @@ struct AntraSettingsView: View {
                     Text("Antra finds and downloads songs into your library. It is plain http on your tailnet with no login, so this phone has to be on Tailscale. When a download finishes, Volta asks the music server to rescan so the song shows up right away.")
                 }
                 .listRowBackground(Theme.secondaryBackground)
+
+                Section {
+                    TextField("Client ID", text: $accessClientID)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .foregroundStyle(Theme.primaryText)
+                    SecureField("Client secret", text: $accessSecret)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .foregroundStyle(Theme.primaryText)
+                        .onSubmit { saveSecret() }
+                } header: {
+                    Text("Cloudflare Access token")
+                } footer: {
+                    Text("Only for a public address like https://antra.arabit.dev behind Cloudflare Access. Paste a service token's ID and secret and Volta sends them with every request, so it works without Tailscale. Leave both empty on the tailnet. The secret is kept in the keychain.")
+                }
+                .listRowBackground(Theme.secondaryBackground)
             }
             .scrollContentBackground(.hidden)
             .background(Theme.background)
@@ -720,8 +742,18 @@ struct AntraSettingsView: View {
         .preferredColorScheme(Theme.colorScheme)
         .onAppear {
             text = AntraClient.savedBaseURLString
+            accessSecret = AntraClient.accessClientSecret
         }
-        .onDisappear { save() }
+        .onDisappear {
+            saveSecret()
+            save()
+        }
+    }
+
+    private func saveSecret() {
+        guard accessSecret.trimmingCharacters(in: .whitespacesAndNewlines) != AntraClient.accessClientSecret else { return }
+        AntraClient.saveAccessClientSecret(accessSecret)
+        store.reconnect()
     }
 
     private func save() {
