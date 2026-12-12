@@ -1620,6 +1620,21 @@ final class DownloadService: ObservableObject {
         saveManifest(to: manifestURL)
     }
 
+    /// Bytes on disk for these songs; songs that aren't downloaded count as 0.
+    func downloadedBytes(ids: [String]) -> Int64 {
+        Set(ids).reduce(Int64(0)) { sum, id in
+            guard let record = manifest[id] else { return sum }
+            return sum + Int64(Self.fileSize(at: URL(fileURLWithPath: record.path)))
+        }
+    }
+
+    func downloadedIDs(among ids: [String]) -> [String] {
+        ids.filter { id in
+            guard let record = manifest[id] else { return false }
+            return FileManager.default.fileExists(atPath: record.path)
+        }
+    }
+
     func totalDownloadedBytes() -> Int {
         manifest.values.reduce(0) { sum, rec in
             sum + ((try? FileManager.default.attributesOfItem(atPath: rec.path)[.size] as? Int) ?? 0)

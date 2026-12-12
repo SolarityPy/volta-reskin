@@ -12,7 +12,7 @@ final class SmartPlaylistResults: ObservableObject {
     private var generation = 0
 
     func songs(for playlistID: String) -> [Song] {
-        songsByPlaylistID[playlistID] ?? []
+        HiddenAlbumStore.shared.visibleSongs(songsByPlaylistID[playlistID] ?? [])
     }
 
     func refresh(

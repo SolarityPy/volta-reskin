@@ -1560,7 +1560,7 @@ private struct SmartPlaylistDetailView: View {
             }
             .buttonStyle(.plain)
 
-            DownloadAlbumButton(songs: songs)
+            DownloadAlbumButton(songs: songs, name: currentPlaylist.name)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 20)

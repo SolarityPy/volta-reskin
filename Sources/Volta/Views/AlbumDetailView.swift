@@ -524,7 +524,7 @@ struct AlbumDetailView: View {
             }
             .buttonStyle(.plain)
 
-            DownloadAlbumButton(songs: vm.songs)
+            DownloadAlbumButton(songs: vm.songs, name: vm.album.name)
 
             Menu {
                 RatingMenuItem(
@@ -534,6 +534,19 @@ struct AlbumDetailView: View {
                     favoriteSymbol: Symbols.starEmpty,
                     favoriteAction: favoriteAlbum
                 )
+                Section {
+                    Button(role: .destructive) {
+                        LibraryRemoval.removeDownloads(ids: vm.songs.map(\.id), name: vm.album.name)
+                    } label: {
+                        Label("Remove download", systemImage: "iphone.slash")
+                    }
+                    Button { LibraryRemoval.hide(album: vm.album) } label: {
+                        Label("Hide from library", systemImage: "eye.slash")
+                    }
+                    ServerDeleteMenuButton(title: "Delete album from server") {
+                        LibraryRemoval.deleteFromServer(album: vm.album, songs: vm.songs)
+                    }
+                }
             } label: {
                 Image(systemName: Symbols.more)
                     .font(.system(size: 17, weight: .semibold))
@@ -745,6 +758,8 @@ struct AlbumDetailView: View {
 
 struct DownloadAlbumButton: View {
     let songs: [Song]
+    /// Album or playlist name, for the "Remove download?" confirm.
+    var name: String? = nil
     @EnvironmentObject private var appState: AppState
     // Without this the button never redrew after a tap: no ring, no progress.
     @ObservedObject private var downloads = DownloadService.shared
@@ -753,6 +768,11 @@ struct DownloadAlbumButton: View {
         let state = overallState
         Button {
             guard !appState.isLocalMode else { return }
+            if state == .downloaded {
+                // Everything is already on the phone: the button offers to take it off.
+                LibraryRemoval.removeDownloads(ids: songs.map(\.id), name: name ?? "this list")
+                return
+            }
             for song in songs where DownloadService.shared.state(for: song) == .notDownloaded {
                 DownloadService.shared.download(song: song)
             }

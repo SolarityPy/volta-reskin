@@ -701,15 +701,47 @@ final class AudioPlayer: ObservableObject {
 
     // MARK: - Playback entry points
 
-    func playQueue(_ songs: [Song], startIndex: Int = 0, source: String = "", album: Album? = nil, playlist: Playlist? = nil) {
-        guard songs.indices.contains(startIndex) else {
+    /// Drops hidden songs from a list about to be queued. The song the user
+    /// actually picked stays, hidden or not.
+    private func droppingHidden(_ songs: [Song], startIndex: Int) -> (songs: [Song], startIndex: Int) {
+        let hidden = HiddenAlbumStore.shared
+        var kept: [Song] = []
+        var newStart = 0
+        for (offset, song) in songs.enumerated() {
+            if offset == startIndex {
+                newStart = kept.count
+                kept.append(song)
+            } else if !hidden.isSongHidden(song) {
+                kept.append(song)
+            }
+        }
+        return (kept, newStart)
+    }
+
+    /// Takes songs out of the part of the queue that hasn't played yet.
+    func dropUpcoming(where shouldDrop: (Song) -> Bool) {
+        guard currentIndex >= 0, queue.count > currentIndex + 1 else { return }
+        let upcoming = queue[(currentIndex + 1)...]
+        guard upcoming.contains(where: shouldDrop) else { return }
+        cancelTransitionPlayback(keepPaused: !isPlaying)
+        invalidatePreloadedNext()
+        resetPreparedTransitionPlan()
+        queue = Array(queue[...currentIndex]) + upcoming.filter { !shouldDrop($0) }
+        scheduleGaplessPreload()
+        prepareTransitionPlanIfNeeded()
+        warmUpcomingStreams()
+    }
+
+    func playQueue(_ requested: [Song], startIndex requestedIndex: Int = 0, source: String = "", album: Album? = nil, playlist: Playlist? = nil) {
+        guard requested.indices.contains(requestedIndex) else {
             AppLogger.shared.log(
-                "Queue rejected; count=\(songs.count); requestedIndex=\(startIndex)",
+                "Queue rejected; count=\(requested.count); requestedIndex=\(requestedIndex)",
                 category: .playback,
                 level: .warning
             )
             return
         }
+        let (songs, startIndex) = droppingHidden(requested, startIndex: requestedIndex)
         userPickCount &+= 1
         AppLogger.shared.log(
             "Queue started; count=\(songs.count); index=\(startIndex); source='\(source)'",
@@ -1435,7 +1467,8 @@ final class AudioPlayer: ObservableObject {
         warmUpcomingStreams()
     }
 
-    func playNext(_ songs: [Song]) {
+    func playNext(_ requested: [Song]) {
+        let songs = requested.count > 1 ? HiddenAlbumStore.shared.visibleSongs(requested) : requested
         guard !songs.isEmpty else { return }
         guard !queue.isEmpty else {
             queue = queueWithTrackPairings(songs).songs
@@ -1453,7 +1486,8 @@ final class AudioPlayer: ObservableObject {
         warmUpcomingStreams()
     }
 
-    func addToQueue(_ songs: [Song]) {
+    func addToQueue(_ requested: [Song]) {
+        let songs = requested.count > 1 ? HiddenAlbumStore.shared.visibleSongs(requested) : requested
         guard !songs.isEmpty else { return }
         guard !queue.isEmpty else { playQueue(songs, startIndex: 0, source: "Selection"); return }
         queue.append(contentsOf: queueWithTrackPairings(songs).songs)

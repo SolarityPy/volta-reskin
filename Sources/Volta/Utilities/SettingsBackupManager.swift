@@ -98,7 +98,7 @@ enum SettingsBackupManager {
         "customAccentRed", "customAccentGreen", "customAccentBlue",
         "imageLoadMode", "cacheMode", "prefetchArtistImages",
         "localArtworkLibraryDownloaded", "albumSortOrder",
-        "hiddenAlbumIDs",
+        "hiddenAlbumIDs", "hiddenSongEntries", "hiddenArtistEntries", "hiddenAlbumLabels", "serverDeleteURL",
         "developerLogging", "developerPerformanceOverlay", "performanceOverlayItems", "rawAnimatedArtwork",
         "disableRAMOptimizations", "appWorkerLimit", "singleThreadedMode", "preciseTimestamps",
         "showWarningNotifications", "showOfflineErrorNotifications",

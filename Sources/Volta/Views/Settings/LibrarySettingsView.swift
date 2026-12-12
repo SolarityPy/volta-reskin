@@ -6,7 +6,7 @@ extension SettingsView {
     @ViewBuilder
     var librarySection: some View {
         let s = "Library"
-        if sectionVisible(s, [["library design", "library layout", "modern library", "legacy library", "library appearance"], ["home", "home tab", "customize home", "sections", "section order"], ["custom sorting", "saved sorts", "saved views", "smart filters", "library views", "albums", "songs", "sort", "group", "filters"], ["rating", "ratings", "stars", "favorite", "favourite", "love"], ["antra", "get music", "add songs", "download songs", "tailscale"]]) {
+        if sectionVisible(s, [["library design", "library layout", "modern library", "legacy library", "library appearance"], ["home", "home tab", "customize home", "sections", "section order"], ["custom sorting", "saved sorts", "saved views", "smart filters", "library views", "albums", "songs", "sort", "group", "filters"], ["rating", "ratings", "stars", "favorite", "favourite", "love"], ["antra", "get music", "add songs", "download songs", "tailscale"], ["hidden", "hide", "unhide", "delete", "remove", "delete from server"]]) {
             Section {
                 if rowVisible(s, ["library design", "library layout", "modern library", "legacy library", "library appearance"]) {
                     LibraryDesignSettingsRow()
@@ -50,6 +50,28 @@ extension SettingsView {
                     Text("Antra")
                 } footer: {
                     Text("Search for songs and albums that aren't in your library and download them with Antra. Needs Tailscale, or the public address and Access token set in Antra settings.")
+                }
+                .listRowBackground(Theme.secondaryBackground)
+            }
+
+            if rowVisible(s, ["hidden", "hide", "unhide", "delete", "remove", "delete from server"]) {
+                Section {
+                    NavigationLink {
+                        HiddenLibraryView()
+                    } label: {
+                        Label("Hidden", systemImage: "eye.slash")
+                    }
+                    .foregroundStyle(Theme.primaryText)
+                    NavigationLink {
+                        ServerDeleteSettingsView()
+                    } label: {
+                        Label("Delete from server", systemImage: "trash")
+                    }
+                    .foregroundStyle(Theme.primaryText)
+                } header: {
+                    Text("Remove music")
+                } footer: {
+                    Text("Remove download takes a song off this phone. Hide from library keeps it on the server but out of search, queues, shuffle and mixes. Delete from server removes the file itself and needs the delete helper.")
                 }
                 .listRowBackground(Theme.secondaryBackground)
             }

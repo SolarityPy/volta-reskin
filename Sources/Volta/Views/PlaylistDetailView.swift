@@ -446,7 +446,7 @@ struct PlaylistDetailView: View {
             }
             .buttonStyle(.plain)
 
-            DownloadAlbumButton(songs: vm.songs)
+            DownloadAlbumButton(songs: vm.songs, name: vm.playlist.name)
 
             if canReorderPlaylist {
                 Button {

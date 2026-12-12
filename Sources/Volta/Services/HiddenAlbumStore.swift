@@ -1,17 +1,37 @@
 import Foundation
 import Combine
 
+/// A hidden song or artist, kept with its name so Settings can list it.
+struct HiddenEntry: Codable, Hashable, Identifiable, Sendable {
+    let id: String
+    var title: String
+    var subtitle: String
+}
+
+// Hiding is local to this phone and reversible. Nothing on the server changes.
+// Albums are hidden by id (the original store); songs and artists were added
+// on top, and every `visible…` filter below covers all three.
 @MainActor
 final class HiddenAlbumStore: ObservableObject {
     static let shared = HiddenAlbumStore()
     nonisolated static let storageKey = "hiddenAlbumIDs"
 
     @Published private(set) var hiddenAlbumIDs: Set<String>
+    @Published private(set) var hiddenSongs: [String: HiddenEntry]
+    @Published private(set) var hiddenArtists: [String: HiddenEntry]
+    /// Names for albums hidden from a menu, so the Hidden list can show them.
+    @Published private(set) var albumLabels: [String: HiddenEntry]
+    /// Songs deleted from the server this session: gone from lists right away,
+    /// before the rescan catches up. Not saved.
+    private(set) var goneSongIDs: Set<String> = []
     @Published private(set) var revision = 0
     private var knownAlbumsByArtistID: [String: [Album]] = [:]
 
     private init() {
         hiddenAlbumIDs = Self.loadHiddenAlbumIDs()
+        hiddenSongs = Self.loadEntries(Self.songsKey)
+        hiddenArtists = Self.loadEntries(Self.artistsKey)
+        albumLabels = Self.loadEntries(Self.albumLabelsKey)
     }
 
     func register(albums: [Album]) {
@@ -35,14 +55,26 @@ final class HiddenAlbumStore: ObservableObject {
     }
 
     func isHidden(_ album: Album) -> Bool {
-        hiddenAlbumIDs.contains(album.id)
+        if hiddenAlbumIDs.contains(album.id) { return true }
+        if let artistID = album.artistId, hiddenArtists[artistID] != nil { return true }
+        return false
     }
 
     func isSongHidden(_ song: Song) -> Bool {
-        Self.isSongHidden(song, hiddenAlbumIDs: hiddenAlbumIDs)
+        if hiddenSongs[song.id] != nil || goneSongIDs.contains(song.id) { return true }
+        if let albumID = song.albumId, hiddenAlbumIDs.contains(albumID) { return true }
+        if hiddenArtists.isEmpty { return false }
+        if let artistID = song.artistId, hiddenArtists[artistID] != nil { return true }
+        if let artistID = song.albumArtistId, hiddenArtists[artistID] != nil { return true }
+        return false
     }
 
+    /// True only when this exact song was hidden (not its album or artist).
+    func isSongItselfHidden(_ id: String) -> Bool { hiddenSongs[id] != nil }
+    func isArtistItselfHidden(_ id: String) -> Bool { hiddenArtists[id] != nil }
+
     func isArtistHidden(_ artist: Artist) -> Bool {
+        if hiddenArtists[artist.id] != nil { return true }
         let albums = artist.album ?? knownAlbumsByArtistID[artist.id] ?? []
         guard !albums.isEmpty else { return false }
         if let albumCount = artist.albumCount, albums.count < albumCount {
@@ -52,8 +84,7 @@ final class HiddenAlbumStore: ObservableObject {
     }
 
     func visibleAlbums(_ albums: [Album]) -> [Album] {
-        let hidden = hiddenAlbumIDs
-        return albums.filter { !hidden.contains($0.id) }
+        albums.filter { !isHidden($0) }
     }
 
     func visibleArtists(_ artists: [Artist]) -> [Artist] {
@@ -61,16 +92,50 @@ final class HiddenAlbumStore: ObservableObject {
     }
 
     func visibleSongs(_ songs: [Song]) -> [Song] {
-        let hidden = hiddenAlbumIDs
-        return songs.filter { !Self.isSongHidden($0, hiddenAlbumIDs: hidden) }
+        songs.filter { !isSongHidden($0) }
     }
 
     func hide(_ album: Album) {
+        albumLabels[album.id] = HiddenEntry(id: album.id, title: album.name, subtitle: album.displayArtist)
+        Self.saveEntries(albumLabels, key: Self.albumLabelsKey)
         setHidden(true, for: album.id)
     }
 
     func unhide(_ album: Album) {
         setHidden(false, for: album.id)
+    }
+
+    func unhideAlbum(id: String) {
+        setHidden(false, for: id)
+    }
+
+    func hide(song: Song) {
+        hiddenSongs[song.id] = HiddenEntry(id: song.id, title: song.title, subtitle: song.artist ?? "")
+        Self.saveEntries(hiddenSongs, key: Self.songsKey)
+        revision += 1
+    }
+
+    func unhideSong(id: String) {
+        guard hiddenSongs.removeValue(forKey: id) != nil else { return }
+        Self.saveEntries(hiddenSongs, key: Self.songsKey)
+        revision += 1
+    }
+
+    func hideArtist(id: String, name: String) {
+        hiddenArtists[id] = HiddenEntry(id: id, title: name, subtitle: "")
+        Self.saveEntries(hiddenArtists, key: Self.artistsKey)
+        revision += 1
+    }
+
+    func unhideArtist(id: String) {
+        guard hiddenArtists.removeValue(forKey: id) != nil else { return }
+        Self.saveEntries(hiddenArtists, key: Self.artistsKey)
+        revision += 1
+    }
+
+    func markGone(songIDs: some Sequence<String>) {
+        goneSongIDs.formUnion(songIDs)
+        revision += 1
     }
 
     func toggle(_ album: Album) {
@@ -95,8 +160,13 @@ final class HiddenAlbumStore: ObservableObject {
 
     func reloadFromDefaults() {
         let updated = Self.loadHiddenAlbumIDs()
-        guard updated != hiddenAlbumIDs else { return }
+        let songs = Self.loadEntries(Self.songsKey)
+        let artists = Self.loadEntries(Self.artistsKey)
+        guard updated != hiddenAlbumIDs || songs != hiddenSongs || artists != hiddenArtists else { return }
         hiddenAlbumIDs = updated
+        hiddenSongs = songs
+        hiddenArtists = artists
+        albumLabels = Self.loadEntries(Self.albumLabelsKey)
         revision += 1
     }
 
@@ -119,6 +189,27 @@ final class HiddenAlbumStore: ObservableObject {
         Self.save(updated)
     }
 
+    nonisolated static let songsKey = "hiddenSongEntries"
+    nonisolated static let artistsKey = "hiddenArtistEntries"
+    nonisolated static let albumLabelsKey = "hiddenAlbumLabels"
+
+    nonisolated static func loadEntries(_ key: String) -> [String: HiddenEntry] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let list = try? JSONDecoder().decode([HiddenEntry].self, from: data) else {
+            return [:]
+        }
+        var out: [String: HiddenEntry] = [:]
+        for entry in list { out[entry.id] = entry }
+        return out
+    }
+
+    private nonisolated static func saveEntries(_ entries: [String: HiddenEntry], key: String) {
+        let sorted = entries.values.sorted { $0.id < $1.id }
+        if let data = try? JSONEncoder().encode(sorted) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
     nonisolated static func loadHiddenAlbumIDs() -> Set<String> {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let ids = try? JSONDecoder().decode([String].self, from: data) else {
@@ -132,16 +223,34 @@ final class HiddenAlbumStore: ObservableObject {
         return hiddenAlbumIDs.contains(id)
     }
 
-    nonisolated static func isSongHidden(_ song: Song, hiddenAlbumIDs: Set<String> = loadHiddenAlbumIDs()) -> Bool {
-        isAlbumHidden(id: song.albumId, hiddenAlbumIDs: hiddenAlbumIDs)
+    nonisolated static func isSongHidden(
+        _ song: Song,
+        hiddenAlbumIDs: Set<String> = loadHiddenAlbumIDs(),
+        hiddenSongs: [String: HiddenEntry] = loadEntries(songsKey),
+        hiddenArtists: [String: HiddenEntry] = loadEntries(artistsKey)
+    ) -> Bool {
+        if hiddenSongs[song.id] != nil { return true }
+        if isAlbumHidden(id: song.albumId, hiddenAlbumIDs: hiddenAlbumIDs) { return true }
+        if let artistID = song.artistId, hiddenArtists[artistID] != nil { return true }
+        if let artistID = song.albumArtistId, hiddenArtists[artistID] != nil { return true }
+        return false
     }
 
     nonisolated static func visibleAlbums(_ albums: [Album], hiddenAlbumIDs: Set<String> = loadHiddenAlbumIDs()) -> [Album] {
-        albums.filter { !hiddenAlbumIDs.contains($0.id) }
+        let artists = loadEntries(artistsKey)
+        return albums.filter { album in
+            if hiddenAlbumIDs.contains(album.id) { return false }
+            if let artistID = album.artistId, artists[artistID] != nil { return false }
+            return true
+        }
     }
 
     nonisolated static func visibleSongs(_ songs: [Song], hiddenAlbumIDs: Set<String> = loadHiddenAlbumIDs()) -> [Song] {
-        songs.filter { !isSongHidden($0, hiddenAlbumIDs: hiddenAlbumIDs) }
+        let hiddenSongs = loadEntries(songsKey)
+        let hiddenArtists = loadEntries(artistsKey)
+        return songs.filter {
+            !isSongHidden($0, hiddenAlbumIDs: hiddenAlbumIDs, hiddenSongs: hiddenSongs, hiddenArtists: hiddenArtists)
+        }
     }
 
     private nonisolated static func save(_ ids: Set<String>) {
