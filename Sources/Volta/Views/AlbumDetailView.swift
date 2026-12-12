@@ -483,6 +483,13 @@ struct AlbumDetailView: View {
     // MARK: - Action row
 
     private var actionRow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            actionButtons
+            SongEditsResetRow(songs: vm.songs, scope: "album")
+        }
+    }
+
+    private var actionButtons: some View {
         HStack(spacing: 14) {
             Button {
                 let songs = vm.songs
@@ -739,6 +746,8 @@ struct AlbumDetailView: View {
 struct DownloadAlbumButton: View {
     let songs: [Song]
     @EnvironmentObject private var appState: AppState
+    // Without this the button never redrew after a tap: no ring, no progress.
+    @ObservedObject private var downloads = DownloadService.shared
 
     var body: some View {
         let state = overallState
@@ -781,9 +790,13 @@ struct DownloadAlbumButton: View {
         if states.allSatisfy({ $0 == .downloaded }) {
             return .downloaded
         } else if states.contains(where: { if case .downloading = $0 { return true }; return false }) {
-            let total = states.compactMap { s -> Double? in
-                if case .downloading(let p) = s { return p }
-                return nil
+            // Finished songs count as done, so the ring only moves forward.
+            let total = states.map { s -> Double in
+                switch s {
+                case .downloading(let p): return p
+                case .downloaded: return 1
+                case .notDownloaded: return 0
+                }
             }.reduce(0, +) / Double(max(1, states.count))
             return .downloading(progress: total)
         } else {

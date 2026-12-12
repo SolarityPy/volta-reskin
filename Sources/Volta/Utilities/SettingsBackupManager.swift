@@ -93,7 +93,7 @@ enum SettingsBackupManager {
         "transcodingSettingsMode", "transcodingCellularOnly", "transcodingRulesEnabled", "transcodeFileTypeRules",
         "transcodeRuleDefaultBitrate", "transcodingSettingsMigrationVersion",
         "downloadSpeedLimitKBps", "downloadCapMB", "autoEvictDownloads",
-        "artworkAnimation", "liveArtwork", "stylizedPlayerCover", "simplePlayerAnimations", "stylizedAlbumCover", "showLosslessBadge", "showExplicitBadge",
+        "artworkAnimation", "liveArtwork", "stylizedPlayerCover", "playerDesign", "playerCoverCorners", "playerTextSize", "playerAccentFromCover", "playerThickScrubber", "lockScreenFullCover", "antraBaseURL", "simplePlayerAnimations", "stylizedAlbumCover", "showLosslessBadge", "showExplicitBadge",
         "dynamicBackground", "animatedPlayerBackground", "dynamicBackgroundStyle", "showTrackArtwork", "albumTrackTitleDisplayMode", "accentColorName",
         "customAccentRed", "customAccentGreen", "customAccentBlue",
         "imageLoadMode", "cacheMode", "prefetchArtistImages",
