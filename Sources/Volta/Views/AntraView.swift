@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Get music: search Antra, queue songs and albums, and watch the downloads.
 struct AntraView: View {
@@ -28,6 +29,7 @@ struct AntraView: View {
                 Picker("View", selection: $tab) {
                     Text("Search").tag(0)
                     Text(queueTabTitle).tag(1)
+                    Text("Apple Music").tag(2)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 20)
@@ -43,8 +45,10 @@ struct AntraView: View {
 
                 if tab == 0 {
                     searchTab
-                } else {
+                } else if tab == 1 {
                     AntraQueueList()
+                } else {
+                    AppleMusicSyncList()
                 }
             }
         }
@@ -605,6 +609,160 @@ private struct AntraQueueRow: View {
             text = "\(seconds) s"
         }
         return "No source yet, tries again in \(text)"
+    }
+}
+
+// MARK: - Apple Music playlists
+
+/// Linked Apple Music playlists: paste a link, Volta downloads what's missing
+/// and keeps a playlist with the same name on the server filled in.
+struct AppleMusicSyncList: View {
+    @ObservedObject private var sync = AppleMusicSyncStore.shared
+    @State private var link = ""
+    @State private var isAdding = false
+    @State private var expanded: Set<String> = []
+    @State private var removing: AppleMusicLinkedPlaylist?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Add Apple Music playlist")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.primaryText)
+                    TextField("music.apple.com link", text: $link)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .foregroundStyle(Theme.primaryText)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(Theme.secondaryBackground)
+                        .onSubmit { add() }
+                    HStack(spacing: 20) {
+                        Button(isAdding ? "Reading" : "Add") { add() }
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Theme.accent)
+                            .disabled(isAdding || link.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Button("Paste") {
+                            if let text = UIPasteboard.general.string { link = text }
+                        }
+                        .foregroundStyle(Theme.accent)
+                    }
+                    Text("In Apple Music: Share playlist > Copy link. The playlist has to be shared so its page is public. Volta reads the song list from that page, downloads the songs you don't have with Antra, and fills a playlist with the same name on your server. It only adds songs; removing one in Apple Music doesn't remove it here.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
+
+                ForEach(sync.playlists) { playlist in
+                    Rectangle().fill(Theme.line).frame(height: 1)
+                    row(playlist)
+                }
+                Color.clear.frame(height: 100)
+            }
+        }
+        .alert(
+            "Apple Music",
+            isPresented: Binding(get: { sync.notice != nil }, set: { if !$0 { sync.notice = nil } })
+        ) {
+            Button("OK", role: .cancel) { sync.notice = nil }
+        } message: {
+            Text(sync.notice ?? "")
+        }
+        .confirmationDialog(
+            "Stop syncing \"\(removing?.name ?? "")\"?",
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Remove link", role: .destructive) {
+                if let removing { sync.remove(removing.id) }
+                removing = nil
+            }
+            Button("Cancel", role: .cancel) { removing = nil }
+        } message: {
+            Text("The playlist on your server and its songs stay.")
+        }
+    }
+
+    private func add() {
+        let text = link
+        guard !isAdding, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        isAdding = true
+        Task {
+            await sync.add(link: text)
+            isAdding = false
+            if sync.notice == nil { link = "" }
+        }
+    }
+
+    private func row(_ playlist: AppleMusicLinkedPlaylist) -> some View {
+        let busy = sync.isSyncing(playlist.id)
+        let notFound = playlist.notFound
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(playlist.name)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Theme.primaryText)
+            Text(summary(playlist))
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(Theme.secondaryText)
+            if let step = sync.progress[playlist.id] {
+                Text(step)
+                    .font(.subheadline)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.accent)
+            } else if let last = playlist.lastSynced {
+                Text("Checked \(last.formatted(.relative(presentation: .named)))")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            if playlist.statedCount > playlist.listedCount {
+                Text("Apple's page only lists the first \(playlist.listedCount) of \(playlist.statedCount) songs, so the rest can't be synced.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            HStack(spacing: 20) {
+                Button(busy ? "Syncing" : "Sync now") {
+                    Task { await sync.sync(playlist.id, quiet: false) }
+                }
+                .foregroundStyle(Theme.accent)
+                .disabled(busy)
+                if !notFound.isEmpty {
+                    Button(expanded.contains(playlist.id) ? "Hide missing" : "Show \(notFound.count) missing") {
+                        if expanded.contains(playlist.id) {
+                            expanded.remove(playlist.id)
+                        } else {
+                            expanded.insert(playlist.id)
+                        }
+                    }
+                    .foregroundStyle(Theme.accent)
+                }
+                Spacer()
+                Button("Remove") { removing = playlist }
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .font(.subheadline)
+            .padding(.top, 4)
+            if expanded.contains(playlist.id) {
+                ForEach(notFound) { track in
+                    Text(track.artist.isEmpty ? track.title : "\(track.title), \(track.artist)")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    private func summary(_ playlist: AppleMusicLinkedPlaylist) -> String {
+        var parts = ["\(playlist.inLibraryCount) of \(playlist.tracks.count) in your library"]
+        if playlist.downloadingCount > 0 { parts.append("\(playlist.downloadingCount) downloading") }
+        if !playlist.notFound.isEmpty { parts.append("\(playlist.notFound.count) not found") }
+        return parts.joined(separator: ", ")
     }
 }
 

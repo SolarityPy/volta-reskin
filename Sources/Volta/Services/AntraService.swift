@@ -177,6 +177,15 @@ struct AntraEnqueueItem: Sendable {
     var album: String
     var artwork: String
 
+    init(url: String, kind: String, title: String, artist: String, album: String = "", artwork: String = "") {
+        self.url = url
+        self.kind = kind
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.artwork = artwork
+    }
+
     init(_ result: AntraSearchResult) {
         url = result.url
         kind = result.isAlbum ? "album" : "track"
@@ -554,6 +563,13 @@ final class AntraStore: ObservableObject {
     func release() {
         viewers = max(0, viewers - 1)
     }
+
+    /// Something else queued downloads: follow them until they finish.
+    func keepWatching() { ensureStream() }
+
+    /// Ask the music server to rescan now, e.g. for downloads that finished
+    /// while the app was closed.
+    func rescanLibrary() { requestScan() }
 
     private var wantsStream: Bool {
         viewers > 0 || pendingPlay != nil || items.contains(where: \.isActive)
