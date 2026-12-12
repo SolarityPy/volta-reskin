@@ -3604,6 +3604,21 @@ final class AudioPlayer: ObservableObject {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         }
 
+        // The quick cover is on screen; now swap in the full-size one so the
+        // player, lock screen and CarPlay are sharp.
+        if !Task.isCancelled,
+           let full = await loadStaticArtwork(for: song, pixels: Self.fullArtworkPixels),
+           !Task.isCancelled, currentSong?.id == song.id {
+            let currentSide = image.map { max($0.size.width, $0.size.height) * $0.scale } ?? 0
+            let fullSide = max(full.size.width, full.size.height) * full.scale
+            if fullSide > currentSide + 1 {
+                currentArtwork = full
+                var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+                info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: full.size) { _ in full }
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            }
+        }
+
         // Skip the costly live-artwork decode if the track already changed.
         guard !Task.isCancelled else { return }
         let (live, liveURL) = await resolveVisualLiveArtwork(for: song)
@@ -3648,19 +3663,24 @@ final class AudioPlayer: ObservableObject {
         }
     }
 
-    private func loadStaticArtwork(for song: Song) async -> UIImage? {
+    /// Pixels for the quick first cover and for the full-size one that
+    /// replaces it (player, lock screen, CarPlay).
+    private static let quickArtworkPixels = 600
+    private static let fullArtworkPixels = 1500
+
+    private func loadStaticArtwork(for song: Song, pixels: Int = AudioPlayer.quickArtworkPixels) async -> UIImage? {
         // Match the library artwork path. In Offline Mode `client` is nil, so
         // a URL-only lookup left Now Playing empty even when a downloaded
         // album's pinned (or embedded) cover was available locally.
         let coverArtID = song.coverArt?.nonBlank ?? song.albumId?.nonBlank
-        if let url = client?.coverArtURL(id: coverArtID, size: 600),
-           let image = await ArtworkLoader.shared.image(for: url, maxPixelSize: 600) {
+        if let url = client?.coverArtURL(id: coverArtID, size: pixels),
+           let image = await ArtworkLoader.shared.image(for: url, maxPixelSize: pixels) {
             return image
         }
         if let image = await ArtworkLoader.shared.image(
             forCoverArtID: coverArtID,
             serverID: currentServerID,
-            maxPixelSize: 600
+            maxPixelSize: pixels
         ) {
             return image
         }
@@ -3674,7 +3694,7 @@ final class AudioPlayer: ObservableObject {
                 serverID: source.serverID,
                 groupID: source.groupID,
                 owner: source.owner,
-                maxPixelSize: 600
+                maxPixelSize: pixels
             )
         }
         return nil
@@ -4233,6 +4253,7 @@ final class AudioPlayer: ObservableObject {
         let center = MPNowPlayingInfoCenter.default()
         guard var info = center.nowPlayingInfo else { return }
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? Double(songEditRate) : 0.0
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = Double(songEditRate)
         let elapsed = player.currentTime().seconds
         if elapsed.isFinite {
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
@@ -4293,6 +4314,17 @@ final class AudioPlayer: ObservableObject {
         }
         center.previousTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.skipPrevious() }; return .success
+        }
+        // The heart on the lock screen and CarPlay stars the song.
+        center.likeCommand.isEnabled = true
+        center.likeCommand.localizedTitle = "Star"
+        center.likeCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let id = self.currentSong?.id else { return }
+                self.toggleStar(songID: id)
+                MPRemoteCommandCenter.shared().likeCommand.isActive = self.isStarred(id)
+            }
+            return .success
         }
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             if let e = event as? MPChangePlaybackPositionCommandEvent {
@@ -4365,6 +4397,13 @@ final class AudioPlayer: ObservableObject {
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(songEditRate) : 0.0,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
         ]
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = Double(songEditRate)
+        info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
+        if queue.indices.contains(currentIndex) {
+            info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = currentIndex
+            info[MPNowPlayingInfoPropertyPlaybackQueueCount] = queue.count
+        }
+        MPRemoteCommandCenter.shared().likeCommand.isActive = isStarred(song.id)
         if let dur = song.duration { info[MPMediaItemPropertyPlaybackDuration] = Double(dur) }
         if let artwork = currentArtwork {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
