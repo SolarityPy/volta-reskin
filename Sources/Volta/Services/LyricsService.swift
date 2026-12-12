@@ -91,6 +91,10 @@ actor LyricsService {
             return cached
         }
         if downloadSource == nil, let local = loadLocalLyrics(for: song) {
+            // Saved lyrics without timings: look once for a timed version.
+            if !Self.isSynced(local), let timed = await syncedUpgrade(for: song, persist: true) {
+                return timed
+            }
             cache[song.id] = local
             AppLogger.shared.log("Lyrics loaded from local storage; song='\(song.title)'; lines=\(local.count)", category: .lyrics)
             return local
@@ -104,6 +108,11 @@ actor LyricsService {
         if downloadSource != .lrclib {
             if let list = try? await client.lyricsBySongId(id: song.id),
                let result = Self.displayLines(from: list), !result.isEmpty {
+                // The server only has plain text: prefer timed lyrics if LRCLIB has them.
+                if downloadSource == nil, !Self.isSynced(result),
+                   let timed = await syncedUpgrade(for: song, persist: persistLocally) {
+                    return timed
+                }
                 cache[song.id] = result
                 if persistLocally {
                     _ = saveLocalLyrics(
@@ -127,6 +136,10 @@ actor LyricsService {
                 title: song.title
             ), !rawText.isEmpty,
                let parsed = LyricsParser.parse(text: rawText), !parsed.lines.isEmpty {
+                if downloadSource == nil, !Self.isSynced(parsed.lines),
+                   let timed = await syncedUpgrade(for: song, persist: persistLocally) {
+                    return timed
+                }
                 cache[song.id] = parsed.lines
                 if persistLocally {
                     _ = saveLocalLyrics(
@@ -698,6 +711,26 @@ actor LyricsService {
     }
 
     // MARK: - LRCLIB
+
+    private var syncedUpgradeTried: Set<String> = []
+
+    private static func isSynced(_ lines: [LyricLine]) -> Bool {
+        lines.first.map { $0.time >= 0 } ?? false
+    }
+
+    /// Timed lyrics from LRCLIB for a song that only has plain text so far.
+    /// Tried once per song per launch.
+    private func syncedUpgrade(for song: Song, persist: Bool) async -> [LyricLine]? {
+        guard !syncedUpgradeTried.contains(song.id) else { return nil }
+        syncedUpgradeTried.insert(song.id)
+        guard let parsed = await fetchLRCLib(song: song), Self.isSynced(parsed.lines) else { return nil }
+        cache[song.id] = parsed.lines
+        if persist {
+            _ = saveLocalLyrics(parsed.lines, for: song, source: "LRCLIB", raw: parsed.raw)
+        }
+        AppLogger.shared.log("Lyrics upgraded to timed from LRCLIB; song='\(song.title)'; lines=\(parsed.lines.count)", category: .lyrics)
+        return parsed.lines
+    }
 
     private func fetchLRCLib(song: Song) async -> ParsedLyricsDocument? {
         // 1. Exact match on title, artist, album and length.
