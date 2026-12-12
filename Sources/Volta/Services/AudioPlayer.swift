@@ -352,6 +352,10 @@ final class AudioPlayer: ObservableObject {
     private var deferredRestoredTime: TimeInterval? = nil
     // Lets deferred play requests detect newer track changes.
     private var playRequestID: UInt64 = 0
+    /// Counts tracks the user picked by hand (a queue start, a tap in the
+    /// queue, a history tap). Lets a delayed auto-play (Antra) see that
+    /// something else was chosen while it waited.
+    private(set) var userPickCount: UInt64 = 0
     private var autoplayAppendTask: Task<Void, Never>?
     // Per-song loads, cancelled on track change so rapid skips don't pile up.
     private var artworkLoadTask: Task<Void, Never>?
@@ -706,6 +710,7 @@ final class AudioPlayer: ObservableObject {
             )
             return
         }
+        userPickCount &+= 1
         AppLogger.shared.log(
             "Queue started; count=\(songs.count); index=\(startIndex); source='\(source)'",
             category: .playback
@@ -730,6 +735,7 @@ final class AudioPlayer: ObservableObject {
     }
 
     func playFromHistory(_ song: Song) {
+        userPickCount &+= 1
         suppressTransitionsBriefly()
         cancelTransitionPlayback()
 
@@ -816,6 +822,7 @@ final class AudioPlayer: ObservableObject {
 
     func skipTo(index: Int) {
         guard index >= 0, index < queue.count else { return }
+        userPickCount &+= 1
         suppressTransitionsBriefly()
         cancelTransitionPlayback()
         currentIndex = index
@@ -832,6 +839,13 @@ final class AudioPlayer: ObservableObject {
     }
 
     func pause() {
+        if currentPlayerItem == nil, deferredRestoredTime == nil {
+            // Paused while a switch is still loading: drop that load so it
+            // can't start audio later. Play restarts it (resume -> playCurrent).
+            playRequestID &+= 1
+            playbackPreparationTask?.cancel()
+            playbackPreparationTask = nil
+        }
         stopExperimentalHandoffMonitor()
         pauseAllPlayers()
         cancelTransitionPlayback(keepPaused: true)
@@ -1714,6 +1728,7 @@ final class AudioPlayer: ObservableObject {
     // MARK: - Autoplay
 
     private func appendAutoplaySongs(advanceAfterAppend: Bool) async {
+        let token = playRequestID
         if currentIndex < queue.count - 1 {
             if advanceAfterAppend {
                 currentIndex += 1
@@ -1733,7 +1748,8 @@ final class AudioPlayer: ObservableObject {
             autoplayAppendTask = nil
         }
 
-        guard advanceAfterAppend else { return }
+        // Another track was chosen while the suggestions were loading.
+        guard advanceAfterAppend, token == playRequestID else { return }
         if currentIndex < queue.count - 1 {
             currentIndex += 1
             playCurrent()
@@ -1976,13 +1992,9 @@ final class AudioPlayer: ObservableObject {
         // Invalidate a launch-restored placeholder as soon as a concrete track
         // request wins. Otherwise controls pressed while stream metadata warms
         // can accidentally try to resume the old, item-less session.
-        playbackPreparationTask?.cancel()
-        playbackPreparationTask = nil
-        deferredRestoredTime = nil
         enforceTrackPairingChainAfterCurrent()
         let song = queue[currentIndex]
-        playRequestID &+= 1
-        let token = playRequestID
+        let token = beginSwitch(to: song)
 
         // Plex needs the file part key cached before streamURL can serve the
         // original; warm it (only when streaming and not already ready) so we
@@ -1993,7 +2005,10 @@ final class AudioPlayer: ObservableObject {
            !client.streamMetadataReady(for: song) {
             Task { @MainActor [weak self] in
                 await client.prepareForPlayback(song: song)
-                guard let self, token == self.playRequestID else { return }
+                guard let self,
+                      token == self.playRequestID,
+                      self.queue.indices.contains(self.currentIndex),
+                      self.queue[self.currentIndex].id == song.id else { return }
                 self.startPlaying(song: song)
                 self.warmUpcomingStreams()
             }
@@ -2002,6 +2017,66 @@ final class AudioPlayer: ObservableObject {
 
         startPlaying(song: song)
         warmUpcomingStreams()
+    }
+
+    // MARK: - Track switch
+    //
+    // Every change of track goes through here first, synchronously, before any
+    // await. What used to race (see docs/playback-switching.md):
+    //  - playCurrent/startPlaying had two awaits (stream metadata, audio
+    //    processing for EQ and song edits). Until they finished the old item
+    //    kept playing and currentSong still named the old song while
+    //    currentIndex already pointed at the new one.
+    //  - startPlaying called cancelTransitionPlayback() un-paused, which set
+    //    rate 1 on the old item again.
+    //  - If the old item reached its end inside that window, the end observer
+    //    still matched currentPlayerItem and skipped past the chosen song.
+    // Now: one token (playRequestID) is bumped, every player is paused and
+    // emptied, currentPlayerItem is cleared so item-based observers ignore
+    // anything stale, and the published state names the new song right away.
+    // Audio can only start again from a load that still holds the token.
+    @discardableResult
+    private func beginSwitch(to song: Song) -> UInt64 {
+        playRequestID &+= 1
+        playbackPreparationTask?.cancel()
+        playbackPreparationTask = nil
+        deferredRestoredTime = nil
+        stopExperimentalHandoffMonitor()
+        startupDiagnosticsTask?.cancel()
+        durationLoadTask?.cancel()
+        gaplessTransitionMeasurementTask?.cancel()
+
+        pauseAllPlayers()
+        cancelTransitionPlayback(keepPaused: true)
+        resetPreparedTransitionPlan()
+        invalidatePreloadedNext()
+        currentAudioProcessingTask?.cancel()
+        currentAudioProcessingTask = nil
+        for target in [primaryPlayer, secondaryPlayer, experimentalReservePlayer] {
+            target.pause()
+            for item in target.items() { releaseAudioPipeline(for: item) }
+            target.removeAllItems()
+        }
+        currentPlayerItem = nil
+        currentPlaybackSource = nil
+
+        recordCurrentSongInHistory(unless: song.id)
+        if currentSong?.id != song.id || currentArtwork == nil {
+            currentArtwork = nil
+            currentAnimatedArtwork = nil
+            currentLiveArtwork = nil
+            artworkLoadTask?.cancel()
+            artworkLoadTask = Task { [weak self] in await self?.loadArtwork(for: song) }
+        }
+        hasActivePlaybackSession = true
+        currentSong = song
+        currentSongStartedAt = Date()
+        isPlaying = true
+        currentTime = 0
+        duration = Double(song.duration ?? 0)
+        if song.starred != nil { starredIDs.insert(song.id) }
+        updateNowPlaying()
+        return playRequestID
     }
 
     private func enforceTrackPairingChainAfterCurrent() {
@@ -2443,21 +2518,17 @@ final class AudioPlayer: ObservableObject {
         }
     }
 
+    // Only called from playCurrent, after beginSwitch(to:) has silenced the
+    // players and published the new song.
     private func startPlaying(song: Song) {
-        stopExperimentalHandoffMonitor()
-        cancelTransitionPlayback()
-        resetPreparedTransitionPlan()
         playbackPreparationTask?.cancel()
         playbackPreparationTask = nil
-        deferredRestoredTime = nil
-        inactivePlayer.pause()
-        for item in inactivePlayer.items() { releaseAudioPipeline(for: item) }
-        inactivePlayer.removeAllItems()
         guard let urlInfo = playbackURL(for: song) else {
             AppLogger.shared.log("Playback failed: no stream URL for '\(song.title)'", category: .playback, level: .error)
+            isPlaying = false
+            updateNowPlaying()
             return
         }
-        invalidatePreloadedNext()
         let item = makePlayerItem(playback: urlInfo)
         let requestToken = playRequestID
         let desiredMode = desiredAudioProcessingMode
@@ -2496,7 +2567,6 @@ final class AudioPlayer: ObservableObject {
 
     private func beginPlayback(song: Song, item: AVPlayerItem, urlInfo: PlaybackURLInfo) {
         startupDiagnosticsTask?.cancel()
-        recordCurrentSongInHistory(unless: song.id)
         if urlInfo.source.isUserDownload { DownloadService.shared.markPlayed(song.id) }
         prematureTranscodeEndRetries.removeValue(forKey: song.id)
         AppLogger.shared.log(
@@ -2514,26 +2584,15 @@ final class AudioPlayer: ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(true)
         startPlayer(player, source: urlInfo.source, usesTranscode: urlInfo.usesTranscode)
         applyReplayGain(for: song)
-        currentArtwork = nil
-        currentAnimatedArtwork = nil
-        currentLiveArtwork = nil
         hasActivePlaybackSession = true
-        currentSong = song
         currentSongStartedAt = Date()
         isPlaying = true
         currentTime = 0
-        duration = Double(song.duration ?? 0)
         loggedSongIDs.remove(song.id)
-
-        if song.starred != nil {
-            starredIDs.insert(song.id)
-        }
 
         updateNowPlaying()
         notifyNowPlaying(for: song)
         persistLastPlaybackSession()
-        artworkLoadTask?.cancel()
-        artworkLoadTask = Task { [weak self] in await self?.loadArtwork(for: song) }
         durationLoadTask?.cancel()
         durationLoadTask = Task { [weak self] in await self?.loadDuration(from: item) }
         monitorStartup(for: item, song: song, source: urlInfo.source)
@@ -3604,6 +3663,21 @@ final class AudioPlayer: ObservableObject {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         }
 
+        // The quick cover is on screen; now swap in the full-size one so the
+        // player, lock screen and CarPlay are sharp.
+        if !Task.isCancelled,
+           let full = await loadStaticArtwork(for: song, pixels: Self.fullArtworkPixels),
+           !Task.isCancelled, currentSong?.id == song.id {
+            let currentSide = image.map { max($0.size.width, $0.size.height) * $0.scale } ?? 0
+            let fullSide = max(full.size.width, full.size.height) * full.scale
+            if fullSide > currentSide + 1 {
+                currentArtwork = full
+                var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+                info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: full.size) { _ in full }
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            }
+        }
+
         // Skip the costly live-artwork decode if the track already changed.
         guard !Task.isCancelled else { return }
         let (live, liveURL) = await resolveVisualLiveArtwork(for: song)
@@ -3616,6 +3690,12 @@ final class AudioPlayer: ObservableObject {
             category: .playback,
             level: live == nil && LiveArtworkSettings.shouldShowAnimatedArtwork ? .warning : .info
         )
+
+        // No animated cover: give the lock screen the full still cover.
+        if live == nil {
+            await prepareLockScreenCover(for: song)
+            return
+        }
 
         // Do not make the visible animation wait for lock-screen video encoding.
         guard !Task.isCancelled,
@@ -3648,19 +3728,65 @@ final class AudioPlayer: ObservableObject {
         }
     }
 
-    private func loadStaticArtwork(for song: Song) async -> UIImage? {
+    /// Pixels for the quick first cover and for the full-size one that
+    /// replaces it (player, lock screen, CarPlay).
+    private static let quickArtworkPixels = 600
+    private static let fullArtworkPixels = 2000
+    private static let lockScreenArtworkPixels = 3000
+
+    /// The tall still cover for the iOS 26 lock screen, when there is one for
+    /// the playing song.
+    private var lockScreenCover: LockScreenCover.Asset?
+
+    private func lockScreenCoverKey(for song: Song) -> String {
+        "\(currentServerID ?? "")|\(song.coverArt?.nonBlank ?? song.albumId?.nonBlank ?? song.id)"
+    }
+
+    private func prepareLockScreenCover(for song: Song) async {
+        guard #available(iOS 26.0, *), LockScreenCover.isEnabled else {
+            lockScreenCover = nil
+            return
+        }
+        guard !Task.isCancelled, let image = currentArtwork else { return }
+        guard await waitForSupportedLockScreenArtworkAspect() == .portrait else {
+            AppLogger.shared.log("Lock-screen full cover skipped: the system has no tall artwork slot", category: .playback)
+            return
+        }
+        let key = lockScreenCoverKey(for: song)
+        if lockScreenCover?.key != key {
+            // The frame is built from the biggest cover the server has, not
+            // the one sized for the player.
+            let source = await loadStaticArtwork(for: song, pixels: Self.lockScreenArtworkPixels) ?? image
+            guard !Task.isCancelled, currentSong?.id == song.id else { return }
+            guard let asset = await LockScreenCover.asset(for: source, key: key) else { return }
+            guard !Task.isCancelled, currentSong?.id == song.id else { return }
+            lockScreenCover = asset
+        }
+        applyNowPlayingAnimatedArtwork(currentLiveArtwork)
+
+        // Then Apple's own tall motion cover for the album, when it has one.
+        guard AppleMotionCover.isEnabled,
+              lockScreenCover?.artworkID.hasPrefix(AppleMotionCover.artworkPrefix) != true,
+              let motion = await AppleMotionCover.asset(for: song, key: key),
+              !Task.isCancelled, currentSong?.id == song.id else { return }
+        lockScreenCover = motion
+        applyNowPlayingAnimatedArtwork(currentLiveArtwork)
+        AppLogger.shared.log("Lock-screen full cover attached; songID=\(song.id)", category: .playback)
+    }
+
+    private func loadStaticArtwork(for song: Song, pixels: Int = AudioPlayer.quickArtworkPixels) async -> UIImage? {
         // Match the library artwork path. In Offline Mode `client` is nil, so
         // a URL-only lookup left Now Playing empty even when a downloaded
         // album's pinned (or embedded) cover was available locally.
         let coverArtID = song.coverArt?.nonBlank ?? song.albumId?.nonBlank
-        if let url = client?.coverArtURL(id: coverArtID, size: 600),
-           let image = await ArtworkLoader.shared.image(for: url, maxPixelSize: 600) {
+        if let url = client?.coverArtURL(id: coverArtID, size: pixels),
+           let image = await ArtworkLoader.shared.image(for: url, maxPixelSize: pixels) {
             return image
         }
         if let image = await ArtworkLoader.shared.image(
             forCoverArtID: coverArtID,
             serverID: currentServerID,
-            maxPixelSize: 600
+            maxPixelSize: pixels
         ) {
             return image
         }
@@ -3674,7 +3800,7 @@ final class AudioPlayer: ObservableObject {
                 serverID: source.serverID,
                 groupID: source.groupID,
                 owner: source.owner,
-                maxPixelSize: 600
+                maxPixelSize: pixels
             )
         }
         return nil
@@ -3900,8 +4026,12 @@ final class AudioPlayer: ObservableObject {
         primaryTimeObserverToken = primaryPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
-                guard self.activePlayer === self.primaryPlayer else { return }
-                self.currentTime = self.player.currentTime().seconds
+                guard self.activePlayer === self.primaryPlayer,
+                      let item = self.currentPlayerItem,
+                      self.player.currentItem === item else { return }
+                let seconds = self.player.currentTime().seconds
+                guard seconds.isFinite else { return }
+                self.currentTime = seconds
                 self.checkLogPlay()
                 self.logGaplessReadinessIfNeeded()
                 self.autosaveLastPlaybackSessionIfNeeded()
@@ -3910,8 +4040,12 @@ final class AudioPlayer: ObservableObject {
         secondaryTimeObserverToken = secondaryPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
-                guard self.activePlayer === self.secondaryPlayer else { return }
-                self.currentTime = self.player.currentTime().seconds
+                guard self.activePlayer === self.secondaryPlayer,
+                      let item = self.currentPlayerItem,
+                      self.player.currentItem === item else { return }
+                let seconds = self.player.currentTime().seconds
+                guard seconds.isFinite else { return }
+                self.currentTime = seconds
                 self.checkLogPlay()
                 self.logGaplessReadinessIfNeeded()
                 self.autosaveLastPlaybackSessionIfNeeded()
@@ -4233,6 +4367,7 @@ final class AudioPlayer: ObservableObject {
         let center = MPNowPlayingInfoCenter.default()
         guard var info = center.nowPlayingInfo else { return }
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? Double(songEditRate) : 0.0
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = Double(songEditRate)
         let elapsed = player.currentTime().seconds
         if elapsed.isFinite {
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
@@ -4293,6 +4428,17 @@ final class AudioPlayer: ObservableObject {
         }
         center.previousTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.skipPrevious() }; return .success
+        }
+        // The heart on the lock screen and CarPlay stars the song.
+        center.likeCommand.isEnabled = true
+        center.likeCommand.localizedTitle = "Star"
+        center.likeCommand.addTarget { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let id = self.currentSong?.id else { return }
+                self.toggleStar(songID: id)
+                MPRemoteCommandCenter.shared().likeCommand.isActive = self.isStarred(id)
+            }
+            return .success
         }
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             if let e = event as? MPChangePlaybackPositionCommandEvent {
@@ -4365,6 +4511,13 @@ final class AudioPlayer: ObservableObject {
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(songEditRate) : 0.0,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
         ]
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = Double(songEditRate)
+        info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
+        if queue.indices.contains(currentIndex) {
+            info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = currentIndex
+            info[MPNowPlayingInfoPropertyPlaybackQueueCount] = queue.count
+        }
+        MPRemoteCommandCenter.shared().likeCommand.isActive = isStarred(song.id)
         if let dur = song.duration { info[MPMediaItemPropertyPlaybackDuration] = Double(dur) }
         if let artwork = currentArtwork {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: artwork.size) { _ in artwork }
@@ -4393,6 +4546,20 @@ final class AudioPlayer: ObservableObject {
         for k in candidateKeys { info.removeValue(forKey: k) }
         let supportedKeys = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
         guard let live, let videoURL = live.videoURL, let videoAspect = live.videoAspect else {
+            // No animated cover: the tall still cover, if it was built for this song.
+            if live == nil, LockScreenCover.isEnabled,
+               let cover = lockScreenCover,
+               let song = currentSong, cover.key == lockScreenCoverKey(for: song),
+               supportedKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
+                let preview = cover.preview
+                let coverURL = cover.videoURL
+                info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = MPMediaItemAnimatedArtwork(
+                    artworkID: cover.artworkID,
+                    previewImageRequestHandler: { _, completion in completion(preview) },
+                    videoAssetFileURLRequestHandler: { _, completion in completion(coverURL) }
+                )
+                return
+            }
             AppLogger.shared.log("Lock-screen animated artwork: not attached (live=\(live != nil), video=\(live?.videoURL != nil), aspect=\(String(describing: live?.videoAspect)), supportedKeys=\(supportedKeys))", category: .playback)
             return
         }

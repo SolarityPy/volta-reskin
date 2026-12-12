@@ -135,6 +135,10 @@ struct LegacyLibraryView: View {
                 await vm.load(client: client)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .antraLibraryChanged)) { _ in
+            guard !appState.isOfflineMode, let client = appState.client else { return }
+            Task { await vm.load(client: client) }
+        }
     }
 
     private var searchPrompt: String {
@@ -1266,6 +1270,10 @@ struct AddSongsToPlaylistSheet: View {
             // Add sequentially to preserve server order.
             for song in songs {
                 try? await client.addToPlaylist(playlistID: pl.id, songID: song.id)
+            }
+            let addedSongs = songs
+            await MainActor.run {
+                AppleMusicSendStore.shared.songsAdded(addedSongs, toServerPlaylistID: pl.id)
             }
             await PlaylistBackupStore.shared.backup(playlistID: pl.id, client: client)
             await MainActor.run {

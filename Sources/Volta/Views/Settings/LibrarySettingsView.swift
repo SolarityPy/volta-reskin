@@ -6,7 +6,7 @@ extension SettingsView {
     @ViewBuilder
     var librarySection: some View {
         let s = "Library"
-        if sectionVisible(s, [["library design", "library layout", "modern library", "legacy library", "library appearance"], ["home", "home tab", "customize home", "sections", "section order"], ["custom sorting", "saved sorts", "saved views", "smart filters", "library views", "albums", "songs", "sort", "group", "filters"], ["rating", "ratings", "stars", "favorite", "favourite", "love"]]) {
+        if sectionVisible(s, [["library design", "library layout", "modern library", "legacy library", "library appearance"], ["home", "home tab", "customize home", "sections", "section order"], ["custom sorting", "saved sorts", "saved views", "smart filters", "library views", "albums", "songs", "sort", "group", "filters"], ["rating", "ratings", "stars", "favorite", "favourite", "love"], ["antra", "get music", "add songs", "download songs", "tailscale"]]) {
             Section {
                 if rowVisible(s, ["library design", "library layout", "modern library", "legacy library", "library appearance"]) {
                     LibraryDesignSettingsRow()
@@ -31,6 +31,28 @@ extension SettingsView {
                 Text(L(.library_view_settings_footer))
             }
             .listRowBackground(Theme.secondaryBackground)
+
+            if rowVisible(s, ["antra", "get music", "add songs", "download songs", "tailscale"]) {
+                Section {
+                    NavigationLink {
+                        AntraView()
+                    } label: {
+                        Label("Get music", systemImage: "arrow.down.circle")
+                    }
+                    .foregroundStyle(Theme.primaryText)
+                    NavigationLink {
+                        AntraSettingsView()
+                    } label: {
+                        Label("Antra address", systemImage: "network")
+                    }
+                    .foregroundStyle(Theme.primaryText)
+                } header: {
+                    Text("Antra")
+                } footer: {
+                    Text("Search for songs and albums that aren't in your library and download them with Antra. Needs Tailscale, or the public address and Access token set in Antra settings.")
+                }
+                .listRowBackground(Theme.secondaryBackground)
+            }
 
             if rowVisible(s, ["rating", "ratings", "stars", "favorite", "favourite", "love"]) {
                 RatingModeSettingsRow()
