@@ -2254,6 +2254,7 @@ struct NowPlayingScreen: View {
         var parts: [String] = []
         if edit.changesSpeed { parts.append(String(format: "%.2fx", edit.speed)) }
         if edit.bassDB >= 0.05 { parts.append("bass") }
+        if edit.distortion >= 0.005 { parts.append("distortion") }
         if edit.reverb >= 0.005 { parts.append("reverb") }
         return parts.joined(separator: ", ")
     }

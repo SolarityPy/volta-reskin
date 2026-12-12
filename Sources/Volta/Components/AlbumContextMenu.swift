@@ -62,7 +62,7 @@ struct AlbumContextMenu: ViewModifier {
             }
         } preview: {
             VStack(alignment: .leading, spacing: 10) {
-                ContextAlbumArtwork(url: appState.client?.coverArtURL(id: album.coverArt, size: 600))
+                ContextAlbumArtwork(url: appState.client?.coverArtURL(id: album.coverArt, size: 900))
                     .aspectRatio(1, contentMode: .fit)
                     .frame(width: 240, height: 240)
                 VStack(alignment: .leading, spacing: 2) {
@@ -225,7 +225,7 @@ private struct ContextAlbumArtwork: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .task(id: url) {
-            image = await ArtworkLoader.shared.image(for: url, maxPixelSize: 600)
+            image = await ArtworkLoader.shared.image(for: url, maxPixelSize: 900)
         }
     }
 }

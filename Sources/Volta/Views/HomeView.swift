@@ -52,6 +52,9 @@ struct HomeView: View {
         .task(id: "\(appState.currentServer?.id ?? "none")|\(appState.isLocalMode)") {
             if !vm.hasLoaded { await vm.load(appState: appState) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .antraLibraryChanged)) { _ in
+            Task { await vm.load(appState: appState, force: true) }
+        }
         .onChangeCompat(of: homeSectionPreferences.mixPreferences) { _, _ in
             Task {
                 await vm.refreshMixes(appState: appState)

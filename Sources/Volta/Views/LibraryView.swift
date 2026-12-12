@@ -135,6 +135,10 @@ struct LegacyLibraryView: View {
                 await vm.load(client: client)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .antraLibraryChanged)) { _ in
+            guard !appState.isOfflineMode, let client = appState.client else { return }
+            Task { await vm.load(client: client) }
+        }
     }
 
     private var searchPrompt: String {
