@@ -160,6 +160,10 @@ struct PlaylistsView: View {
                 await vm.load(client: client)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .appleMusicPlaylistChanged)) { _ in
+            guard !appState.isOfflineMode, let client = appState.client else { return }
+            Task { await vm.load(client: client) }
+        }
         .task(id: dynamicEvaluationKey) {
             await refreshDynamicPlaylists()
         }

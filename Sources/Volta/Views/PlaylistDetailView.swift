@@ -408,6 +408,13 @@ struct PlaylistDetailView: View {
 
     // mirrors the album action row: shuffle circle · white Play · download
     private var actionRow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            actionButtons
+            SongEditsResetRow(songs: vm.songs, scope: "playlist")
+        }
+    }
+
+    private var actionButtons: some View {
         HStack(spacing: 14) {
             Button {
                 let songs = vm.songs.shuffled()
