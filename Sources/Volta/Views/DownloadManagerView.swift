@@ -7,7 +7,7 @@ struct DownloadManagerView: View {
     @StateObject private var artworkDownloader = ArtworkLibraryDownloader.shared
     @StateObject private var storageManager = DownloadStorageManager.shared
 
-    @AppStorage(DownloadService.concurrentDownloadLimitKey) private var concurrentDownloads = 2
+    @AppStorage(DownloadService.concurrentDownloadLimitKey) private var concurrentDownloads = 4
     @AppStorage("downloadBitrate") private var downloadBitrate = 0
     @AppStorage("downloadSpeedLimitKBps") private var downloadSpeedLimitKBps = 0
     @AppStorage("downloadCapMB") private var downloadCapMB = 0
