@@ -107,6 +107,8 @@ struct SearchView: View {
             )
         case .mix(let mix):
             MixDetailView(mix: mix)
+        case .antra(let query):
+            AntraView(initialQuery: query)
         }
     }
 
@@ -244,6 +246,10 @@ struct SearchView: View {
             Text(L(.search_no_results, vm.query))
                 .font(.subheadline)
                 .foregroundStyle(Theme.secondaryText)
+            if !isOffline {
+                AntraSearchPrompt(query: vm.query) { open(.antra(vm.query)) }
+                    .padding(.top, 12)
+            }
         }
     }
 
@@ -362,6 +368,10 @@ struct SearchView: View {
                             Divider().background(Theme.secondaryText.opacity(0.2)).padding(.leading, 72)
                         }
                     }
+                }
+
+                if !isOffline {
+                    AntraSearchPrompt(query: vm.query) { open(.antra(vm.query)) }
                 }
 
                 Color.clear.frame(height: 80)
@@ -653,6 +663,7 @@ enum SearchRoute: Hashable {
     case artist(Artist)
     case genre(String)
     case mix(MusicMix)
+    case antra(String)
 }
 
 private struct GenreHomeData: Sendable {

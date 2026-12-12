@@ -129,7 +129,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .audio: return "Equalizer, normalization, spatial"
         case .streaming: return "Quality and transcoding"
         case .appearance: return "Theme, language, artwork"
-        case .library: return "Saved filters and views"
+        case .library: return "Saved filters, views, get music"
         case .server: return "Connection, health, logout"
         case .storage: return "Downloads, caches, local files"
         case .backups: return "Settings and playlists"
@@ -153,7 +153,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .appearance:
             return [["language", "languages", "idioma", "langue", "sprache", "lingua", "translate", "translation", "localization", "localisation"], ["hidden albums", "hide albums", "visibility", "library visibility", "artist visibility"], ["theme", "system", "device", "dark", "light", "amoled", "oled", "black", "appearance"], ["show lossless badge", "lossless", "badge"], ["show explicit badge", "explicit", "parental advisory", "badge"], ["live artwork", "animated artwork", "live", "gif", "webp", "motion", "animation"], ["stylized player cover", "stylised player cover", "full bleed", "edge to edge", "player cover", "cover style"], ["simple player animations", "simple player animation", "mini player animation", "player transition", "down up animation"], ["stylized album cover", "stylised album cover", "album cover", "album style", "full bleed", "edge to edge", "cover style"], ["stylized playlist cover", "stylised playlist cover", "playlist cover", "playlist style", "full bleed", "edge to edge", "cover style"], ["player controls", "player customization", "customise player", "customize player", "quick actions", "shuffle", "repeat", "queue"], ["dynamic player background", "animated player background", "animated background", "dynamic", "background", "gradient", "color", "colour", "style"], ["song artwork in lists", "artwork", "thumbnail", "cover", "track"], ["long track titles", "truncate", "sliding", "marquee", "wrap", "new line", "classical"], ["accent color", "accent", "color", "colour", "theme"]]
         case .library:
-            return [["library design", "library layout", "modern library", "legacy library", "library appearance"], ["custom sorting", "saved sorts", "saved views", "smart filters", "library views", "albums", "songs", "sort", "group", "filters"], ["rating", "ratings", "stars", "favorite", "favourite", "love"]]
+            return [["library design", "library layout", "modern library", "legacy library", "library appearance"], ["custom sorting", "saved sorts", "saved views", "smart filters", "library views", "albums", "songs", "sort", "group", "filters"], ["rating", "ratings", "stars", "favorite", "favourite", "love"], ["antra", "get music", "add songs", "download songs", "tailscale"]]
         case .server:
             return [["connected to", "server url", "cellular url", "data", "wifi", "username", "edit connection", "test connection", "log out", "logout", "sign out"], ["server health & speed test", "speed test", "server health", "latency", "connection"]]
         case .storage:
