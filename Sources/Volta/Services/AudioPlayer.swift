@@ -3632,6 +3632,12 @@ final class AudioPlayer: ObservableObject {
             level: live == nil && LiveArtworkSettings.shouldShowAnimatedArtwork ? .warning : .info
         )
 
+        // No animated cover: give the lock screen the full still cover.
+        if live == nil {
+            await prepareLockScreenCover(for: song)
+            return
+        }
+
         // Do not make the visible animation wait for lock-screen video encoding.
         guard !Task.isCancelled,
               live != nil, let liveURL, LiveArtworkSettings.prepareVideoAsset else { return }
@@ -3667,6 +3673,34 @@ final class AudioPlayer: ObservableObject {
     /// replaces it (player, lock screen, CarPlay).
     private static let quickArtworkPixels = 600
     private static let fullArtworkPixels = 1500
+
+    /// The tall still cover for the iOS 26 lock screen, when there is one for
+    /// the playing song.
+    private var lockScreenCover: LockScreenCover.Asset?
+
+    private func lockScreenCoverKey(for song: Song) -> String {
+        "\(currentServerID ?? "")|\(song.coverArt?.nonBlank ?? song.albumId?.nonBlank ?? song.id)"
+    }
+
+    private func prepareLockScreenCover(for song: Song) async {
+        guard #available(iOS 26.0, *), LockScreenCover.isEnabled else {
+            lockScreenCover = nil
+            return
+        }
+        guard !Task.isCancelled, let image = currentArtwork else { return }
+        guard await waitForSupportedLockScreenArtworkAspect() == .portrait else {
+            AppLogger.shared.log("Lock-screen full cover skipped: the system has no tall artwork slot", category: .playback)
+            return
+        }
+        let key = lockScreenCoverKey(for: song)
+        if lockScreenCover?.key != key {
+            guard let asset = await LockScreenCover.asset(for: image, key: key) else { return }
+            guard !Task.isCancelled, currentSong?.id == song.id else { return }
+            lockScreenCover = asset
+        }
+        applyNowPlayingAnimatedArtwork(currentLiveArtwork)
+        AppLogger.shared.log("Lock-screen full cover attached; songID=\(song.id)", category: .playback)
+    }
 
     private func loadStaticArtwork(for song: Song, pixels: Int = AudioPlayer.quickArtworkPixels) async -> UIImage? {
         // Match the library artwork path. In Offline Mode `client` is nil, so
@@ -4432,6 +4466,20 @@ final class AudioPlayer: ObservableObject {
         for k in candidateKeys { info.removeValue(forKey: k) }
         let supportedKeys = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
         guard let live, let videoURL = live.videoURL, let videoAspect = live.videoAspect else {
+            // No animated cover: the tall still cover, if it was built for this song.
+            if live == nil, LockScreenCover.isEnabled,
+               let cover = lockScreenCover,
+               let song = currentSong, cover.key == lockScreenCoverKey(for: song),
+               supportedKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
+                let preview = cover.preview
+                let coverURL = cover.videoURL
+                info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = MPMediaItemAnimatedArtwork(
+                    artworkID: cover.artworkID,
+                    previewImageRequestHandler: { _, completion in completion(preview) },
+                    videoAssetFileURLRequestHandler: { _, completion in completion(coverURL) }
+                )
+                return
+            }
             AppLogger.shared.log("Lock-screen animated artwork: not attached (live=\(live != nil), video=\(live?.videoURL != nil), aspect=\(String(describing: live?.videoAspect)), supportedKeys=\(supportedKeys))", category: .playback)
             return
         }

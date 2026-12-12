@@ -126,13 +126,6 @@ extension SettingsView {
                     }
                 }
 
-                if rowVisible(s, ["stylized player cover", "stylised player cover", "full bleed", "edge to edge", "player cover", "cover style"]) {
-                    Toggle(isOn: $stylizedPlayerCover) {
-                        Label(L(.appearance_stylized_cover), systemImage: "rectangle.portrait.arrowtriangle.2.outward")
-                    }
-                    .tint(Theme.accent)
-                }
-
                 if rowVisible(s, ["stylized album cover", "stylised album cover", "album cover", "album style", "full bleed", "edge to edge", "cover style"]) {
                     Toggle(isOn: $stylizedAlbumCover) {
                         Label(L(.appearance_stylized_album_cover), systemImage: "rectangle.portrait.arrowtriangle.2.outward")
@@ -145,6 +138,15 @@ extension SettingsView {
                         Label(L(.appearance_stylized_playlist_cover), systemImage: "rectangle.portrait.arrowtriangle.2.outward")
                     }
                     .tint(Theme.accent)
+                }
+
+                if rowVisible(s, ["player design", "player layout", "classic", "vinyl", "compact", "lyrics first", "square cover", "cover corners", "text size", "lock screen", "full cover", "progress bar"]) {
+                    NavigationLink {
+                        PlayerDesignSettingsView()
+                    } label: {
+                        Label("Player design", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                    }
+                    .foregroundStyle(Theme.primaryText)
                 }
 
                 if rowVisible(s, ["player controls", "player customization", "customise player", "customize player", "quick actions", "shuffle", "repeat", "queue"]) {
