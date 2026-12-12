@@ -660,6 +660,8 @@ struct AppleMusicSyncList: View {
                     Rectangle().fill(Theme.line).frame(height: 1)
                     row(playlist)
                 }
+                Rectangle().fill(Theme.line).frame(height: 1)
+                AppleMusicSendSection()
                 Color.clear.frame(height: 100)
             }
         }
@@ -764,6 +766,93 @@ struct AppleMusicSyncList: View {
         if !playlist.notFound.isEmpty { parts.append("\(playlist.notFound.count) not found") }
         return parts.joined(separator: ", ")
     }
+}
+
+/// Volta to Apple Music: songs waiting to be handed to the user's Shortcut.
+struct AppleMusicSendSection: View {
+    @ObservedObject private var send = AppleMusicSendStore.shared
+    @AppStorage(AppleMusicSendStore.shortcutNameKey) private var shortcutName = ""
+    @State private var showSteps = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Send to Apple Music")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Theme.primaryText)
+            Text("Apple doesn't let other apps add to an Apple Music playlist, so Volta hands songs to a Shortcut you build once. When you add a song to a linked playlist in Volta it waits here until you send it. Adds only: removing a song in Volta doesn't remove it in Apple Music, and Volta can't see whether the Shortcut found the song.")
+                .font(.footnote)
+                .foregroundStyle(Theme.secondaryText)
+            TextField(AppleMusicSendStore.defaultShortcutName, text: $shortcutName)
+                .autocorrectionDisabled()
+                .foregroundStyle(Theme.primaryText)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Theme.secondaryBackground)
+            Button(showSteps ? "Hide the Shortcut steps" : "How to build the Shortcut") {
+                showSteps.toggle()
+            }
+            .font(.subheadline)
+            .foregroundStyle(Theme.accent)
+            if showSteps {
+                Text(Self.steps)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.primaryText)
+                    .textSelection(.enabled)
+            }
+
+            if send.pending.isEmpty {
+                Text("Nothing waiting to send.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondaryText)
+                    .padding(.top, 4)
+            } else {
+                ForEach(send.pendingPlaylists, id: \.self) { name in
+                    let count = send.pendingCount(for: name)
+                    HStack(spacing: 20) {
+                        Text("\(count) \(count == 1 ? "song" : "songs") for \(name.isEmpty ? "your library" : name)")
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.primaryText)
+                        Spacer()
+                        Button("Send") { send.send(playlistName: name) }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.accent)
+                        Button("Discard") { send.discard(playlistName: name) }
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+                    .padding(.top, 4)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .alert(
+            "Shortcuts",
+            isPresented: Binding(get: { send.notice != nil }, set: { if !$0 { send.notice = nil } })
+        ) {
+            Button("OK", role: .cancel) { send.notice = nil }
+        } message: {
+            Text(send.notice ?? "")
+        }
+    }
+
+    static let steps = """
+    Volta sends text: the playlist name on line 1, then one "title - artist" per line.
+
+    In the Shortcuts app, make a shortcut with exactly the name above, then add these actions in order:
+    1. Split Text: split Shortcut Input by New Lines.
+    2. Get Item from List: First Item. Set Variable "Playlist" to it.
+    3. Get Item from List: Items in Range 2 to the last item of the Split Text result.
+    4. Repeat with Each (of those items):
+       a. Search iTunes Store for Repeat Item. Category Music, Search By All, Results Songs, 1 item.
+       b. Add to Playlist: add the iTunes Products from step a to your playlist. Pick the playlist in the action.
+    5. End Repeat.
+
+    For more than one playlist, wrap step b in If "Playlist" is "name" blocks, one per playlist. If line 1 is empty, the song came from a song's menu: add it to your library or a default playlist.
+
+    This could not be tested from here. The part most likely to need adjusting is step 4b, whether Add to Playlist accepts the iTunes Store result on your iOS version.
+    """
 }
 
 // MARK: - Pieces

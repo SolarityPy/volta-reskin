@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UIKit
 
 // Apple Music -> Volta playlist sync.
 //
@@ -500,4 +501,143 @@ final class AppleMusicSyncStore: ObservableObject {
 extension Notification.Name {
     /// A linked playlist on the server got new songs.
     static let appleMusicPlaylistChanged = Notification.Name("AppleMusicPlaylistChanged")
+}
+
+// MARK: - Volta -> Apple Music (through an iOS Shortcut)
+
+/// A song waiting to be handed to the Shortcut.
+struct AppleMusicPendingSend: Codable, Identifiable, Hashable, Sendable {
+    var id: String
+    var title: String
+    var artist: String
+    /// The Apple Music playlist it should go into. Empty: just the library.
+    var playlistName: String
+
+    var line: String { artist.isEmpty ? title : "\(title) - \(artist)" }
+}
+
+/// Apple gives third-party apps no way to add to an Apple Music playlist
+/// without a developer account, so Volta hands the songs to a Shortcut the
+/// user builds once. The Shortcut gets text: the playlist name on the first
+/// line, then one "title - artist" per line. Adds only; nothing is removed
+/// on the Apple Music side, and Volta can't see whether the Shortcut worked.
+@MainActor
+final class AppleMusicSendStore: ObservableObject {
+    static let shared = AppleMusicSendStore()
+
+    static let shortcutNameKey = "appleMusicShortcutName"
+    static let defaultShortcutName = "Add to Apple Music"
+
+    @Published private(set) var pending: [AppleMusicPendingSend] = []
+    @Published var notice: String?
+
+    private var fileURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Volta", isDirectory: true)
+            .appendingPathComponent("apple_music_pending.json")
+    }
+
+    private init() {
+        if let data = try? Data(contentsOf: fileURL),
+           let decoded = try? JSONDecoder().decode([AppleMusicPendingSend].self, from: data) {
+            pending = decoded
+        }
+    }
+
+    static var shortcutName: String {
+        let saved = (UserDefaults.standard.string(forKey: shortcutNameKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return saved.isEmpty ? defaultShortcutName : saved
+    }
+
+    /// Playlist names with something waiting, in the order they were queued.
+    var pendingPlaylists: [String] {
+        var seen: Set<String> = []
+        var names: [String] = []
+        for item in pending where !seen.contains(item.playlistName) {
+            seen.insert(item.playlistName)
+            names.append(item.playlistName)
+        }
+        return names
+    }
+
+    func pendingCount(for playlistName: String) -> Int {
+        pending.filter { $0.playlistName == playlistName }.count
+    }
+
+    func queue(_ songs: [Song], playlistName: String) {
+        for song in songs {
+            let id = "\(playlistName)|\(song.id)"
+            guard !pending.contains(where: { $0.id == id }) else { continue }
+            pending.append(AppleMusicPendingSend(
+                id: id,
+                title: song.title,
+                artist: song.artist ?? "",
+                playlistName: playlistName
+            ))
+        }
+        save()
+    }
+
+    /// Songs were added to a server playlist: if it is linked to an Apple
+    /// Music playlist, line them up to be sent there too.
+    func songsAdded(_ songs: [Song], toServerPlaylistID playlistID: String) {
+        guard let linked = AppleMusicSyncStore.shared.playlists.first(where: {
+            $0.serverPlaylistID == playlistID && !$0.isAlbum
+        }) else { return }
+        queue(songs, playlistName: linked.name)
+    }
+
+    func discard(playlistName: String) {
+        pending.removeAll { $0.playlistName == playlistName }
+        save()
+    }
+
+    /// Opens the Shortcut with everything waiting for one playlist. The
+    /// songs leave the queue once Shortcuts has been opened.
+    func send(playlistName: String) {
+        let items = pending.filter { $0.playlistName == playlistName }
+        guard !items.isEmpty else { return }
+        let text = ([playlistName] + items.map(\.line)).joined(separator: "\n")
+        var components = URLComponents()
+        components.scheme = "shortcuts"
+        components.host = "run-shortcut"
+        components.queryItems = [
+            URLQueryItem(name: "name", value: Self.shortcutName),
+            URLQueryItem(name: "input", value: "text"),
+            URLQueryItem(name: "text", value: text),
+        ]
+        guard let url = components.url else { return }
+        UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+            Task { @MainActor in
+                guard let self else { return }
+                if opened {
+                    let ids = Set(items.map(\.id))
+                    self.pending.removeAll { ids.contains($0.id) }
+                    self.save()
+                } else {
+                    self.notice = "Couldn't open the Shortcuts app."
+                }
+            }
+        }
+    }
+
+    /// One song straight away, from a song's menu.
+    func sendNow(_ song: Song, playlistName: String = "") {
+        queue([song], playlistName: playlistName)
+        send(playlistName: playlistName)
+    }
+
+    private func save() {
+        let snapshot = pending
+        let url = fileURL
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try? data.write(to: url, options: .atomic)
+        }
+    }
 }

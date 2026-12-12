@@ -857,6 +857,9 @@ struct AddToPlaylistSheet: View {
                         Task {
                             do {
                                 try await client.addToPlaylist(playlistID: pl.id, songID: song.id)
+                                await MainActor.run {
+                                    AppleMusicSendStore.shared.songsAdded([song], toServerPlaylistID: pl.id)
+                                }
                                 await PlaylistBackupStore.shared.backup(playlistID: pl.id, client: client)
                                 onAdded(pl.name)
                                 dismiss()

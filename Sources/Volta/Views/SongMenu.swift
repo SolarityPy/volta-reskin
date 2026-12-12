@@ -77,6 +77,11 @@ struct SongMenu<Trigger: View>: View {
                         Label(L(.action_add_to_playlist), systemImage: Symbols.addToPlaylist)
                     }
                 }
+                Button {
+                    AppleMusicSendStore.shared.sendNow(song)
+                } label: {
+                    Label("Send to Apple Music", systemImage: "arrow.up.forward.app")
+                }
             }
 
             Section {

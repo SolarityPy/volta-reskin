@@ -1271,6 +1271,10 @@ struct AddSongsToPlaylistSheet: View {
             for song in songs {
                 try? await client.addToPlaylist(playlistID: pl.id, songID: song.id)
             }
+            let addedSongs = songs
+            await MainActor.run {
+                AppleMusicSendStore.shared.songsAdded(addedSongs, toServerPlaylistID: pl.id)
+            }
             await PlaylistBackupStore.shared.backup(playlistID: pl.id, client: client)
             await MainActor.run {
                 onAdded(pl.name, songs.count)
