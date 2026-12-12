@@ -101,12 +101,12 @@ struct AntraView: View {
 
     private var unreachableBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(AntraClient.accessClientID.isEmpty
-                 ? "Can't reach Antra. Is Tailscale on?"
+            Text(AntraClient.isUsingDefaultAddress
+                 ? "Can't reach Antra at the tailnet address. Is Tailscale on?"
                  : "Can't reach Antra. Check the address and the Access token.")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.primaryText)
-            Text(AntraClient.savedBaseURLString)
+            Text(AntraClient.addressInUse)
                 .font(.footnote)
                 .foregroundStyle(Theme.secondaryText)
             Button("Try again") {
@@ -917,8 +917,14 @@ struct AntraSettingsView: View {
                     .disabled(isTesting)
                     if let testResult {
                         Text(testResult)
-                            .font(.subheadline)
-                            .foregroundStyle(Theme.secondaryText)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.primaryText)
+                            .textSelection(.enabled)
+                    }
+                    if AntraClient.isUsingDefaultAddress, !accessClientID.isEmpty {
+                        Text("A token is set, but the address is still the tailnet one, so the token is never used. Type the public address here, for example https://antra.arabit.dev (no port, no slash at the end).")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.primaryText)
                     }
                     if text.trimmingCharacters(in: .whitespaces) != AntraClient.defaultBaseURL, !text.isEmpty {
                         Button("Use the default address") {
@@ -930,7 +936,7 @@ struct AntraSettingsView: View {
                 } header: {
                     Text("Antra address")
                 } footer: {
-                    Text("Antra finds and downloads songs into your library. It is plain http on your tailnet with no login, so this phone has to be on Tailscale. When a download finishes, Volta asks the music server to rescan so the song shows up right away.")
+                    Text("Antra finds and downloads songs into your library. Every Antra request goes to this address. The default is the tailnet one (plain http, no login), which needs Tailscale on this phone. For the public one type https://antra.arabit.dev (no port, no slash at the end) and fill in the token below. When a download finishes, Volta asks the music server to rescan so the song shows up right away.")
                 }
                 .listRowBackground(Theme.secondaryBackground)
 
@@ -974,7 +980,10 @@ struct AntraSettingsView: View {
     }
 
     private func save() {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Store it the way it will be used (scheme added, no trailing slash).
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = AntraClient.normalized(typed)?.absoluteString ?? typed
+        if trimmed != typed, !typed.isEmpty { text = trimmed }
         let value = trimmed == AntraClient.defaultBaseURL ? "" : trimmed
         guard value != savedURL else { return }
         savedURL = value
@@ -989,12 +998,8 @@ struct AntraSettingsView: View {
         isTesting = true
         testResult = nil
         Task {
-            do {
-                let queue = try await client.queue()
-                testResult = "Connected. \(queue.items.count) in the queue."
-            } catch {
-                testResult = AntraStore.message(for: error)
-            }
+            let probe = await client.probe()
+            testResult = probe.lines.joined(separator: "\n")
             isTesting = false
         }
     }

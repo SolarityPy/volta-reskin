@@ -351,7 +351,7 @@ final class AppleMusicSyncStore: ObservableObject {
                 for position in playlist.tracks.indices where playlist.tracks[position].state == .pending {
                     playlist.tracks[position].state = .notFound
                 }
-                if !quiet { notice = "Can't reach Antra, so the missing songs were not queued. Is Tailscale on?" }
+                if !quiet { notice = "Can't reach Antra at \(AntraClient.addressInUse), so the missing songs were not queued." }
             }
             store(playlist)
         }

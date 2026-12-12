@@ -346,7 +346,13 @@ struct AntraClient: Sendable {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         if !text.lowercased().hasPrefix("http://") && !text.lowercased().hasPrefix("https://") {
-            text = "http://" + text
+            // A bare tailnet IP is plain http; a hostname (a public address
+            // behind Cloudflare) is https.
+            let host = text.split(separator: "/").first.map(String.init) ?? text
+            let isIP = host.split(separator: ":").first.map { part in
+                part.allSatisfy { $0.isNumber || $0 == "." }
+            } ?? false
+            text = (isIP ? "http://" : "https://") + text
         }
         while text.hasSuffix("/") { text.removeLast() }
         guard let url = URL(string: text), url.host != nil else { return nil }
@@ -355,6 +361,99 @@ struct AntraClient: Sendable {
 
     static var current: AntraClient? {
         normalized(savedBaseURLString).map { AntraClient(baseURL: $0) }
+    }
+
+    /// The address requests go to, as text for messages.
+    static var addressInUse: String {
+        normalized(savedBaseURLString)?.absoluteString ?? savedBaseURLString
+    }
+
+    static var isUsingDefaultAddress: Bool {
+        normalized(savedBaseURLString) == normalized(defaultBaseURL)
+    }
+
+    static var hasAccessToken: Bool {
+        !accessClientID.isEmpty && !accessClientSecret.isEmpty
+    }
+
+    /// What one plain request to the queue came back with, redirects not followed.
+    struct Probe: Sendable {
+        var url: String
+        var sentToken: Bool
+        var status: Int?
+        var redirect: String?
+        var isJSON = false
+        var failure: String?
+
+        var lines: [String] {
+            var out = ["Asked: \(url)", "Access token sent: \(sentToken ? "yes" : "no")"]
+            if let status {
+                out.append("Answer: HTTP \(status)" + (redirect.map { ", redirect to \($0)" } ?? ""))
+            } else {
+                out.append("No answer: \(failure ?? "unknown error")")
+            }
+            out.append(verdict)
+            return out
+        }
+
+        var verdict: String {
+            guard let status else {
+                return url.contains("100.117.") || url.hasPrefix("http://100.")
+                    ? "Nothing answered at the tailnet address. Tailscale is off, or this should be the public address."
+                    : "Nothing answered at that address."
+            }
+            let target = (redirect ?? "").lowercased()
+            if (300...399).contains(status) {
+                if target.contains("cloudflareaccess.com") {
+                    return sentToken
+                        ? "Cloudflare sent the login page, so the token didn't count. Check the ID and secret, and that the Access policy's action is Service Auth and includes this token."
+                        : "Cloudflare wants a login. Fill in the Access token below."
+                }
+                return "The address redirects. Use the address it redirects to."
+            }
+            if status == 403 || status == 401 {
+                return "Cloudflare rejected the token (\(status)). The ID or secret is wrong, or the token is expired or not in the policy."
+            }
+            if (200...299).contains(status) {
+                return isJSON ? "Connected. Antra answered." : "Something answered, but not Antra (not JSON)."
+            }
+            return "Antra or Cloudflare answered with an error."
+        }
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest
+        ) async -> URLRequest? {
+            nil
+        }
+    }
+
+    func probe() async -> Probe {
+        guard let url = url("/api/queue") else {
+            return Probe(url: baseURL.absoluteString, sentToken: false, failure: "not a valid address")
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        Self.authorize(&request)
+        var probe = Probe(url: url.absoluteString, sentToken: Self.hasAccessToken)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request, delegate: NoRedirect())
+            if let http = response as? HTTPURLResponse {
+                probe.status = http.statusCode
+                probe.redirect = http.value(forHTTPHeaderField: "Location")
+                    .flatMap { URL(string: $0) }
+                    .map { ($0.scheme ?? "https") + "://" + ($0.host ?? "") }
+                probe.isJSON = (try? JSONSerialization.jsonObject(with: data)) != nil
+            }
+        } catch {
+            probe.failure = error.localizedDescription
+        }
+        return probe
     }
 
     static let session: URLSession = {
@@ -841,11 +940,13 @@ final class AntraStore: ObservableObject {
     static func message(for error: Error) -> String {
         switch error {
         case AntraError.unreachable, AntraError.badURL:
-            return "Can't reach Antra. Is Tailscale on?"
+            return AntraClient.isUsingDefaultAddress
+                ? "Can't reach Antra at \(AntraClient.addressInUse) (the tailnet address). Is Tailscale on?"
+                : "Can't reach Antra at \(AntraClient.addressInUse)."
         case AntraError.denied:
-            return "Antra's address refused the request. Check the Cloudflare Access token in Antra settings."
+            return "\(AntraClient.addressInUse) refused the request. Check the Cloudflare Access token in Antra settings (Check connection shows why)."
         case AntraError.server(let code):
-            return "Antra answered with an error (\(code))."
+            return "Antra at \(AntraClient.addressInUse) answered with an error (\(code))."
         default:
             return "Antra sent something Volta couldn't read."
         }

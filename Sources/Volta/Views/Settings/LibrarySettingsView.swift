@@ -49,7 +49,7 @@ extension SettingsView {
                 } header: {
                     Text("Antra")
                 } footer: {
-                    Text("Search for songs and albums that aren't in your library and download them with Antra. Needs Tailscale.")
+                    Text("Search for songs and albums that aren't in your library and download them with Antra. Needs Tailscale, or the public address and Access token set in Antra settings.")
                 }
                 .listRowBackground(Theme.secondaryBackground)
             }
