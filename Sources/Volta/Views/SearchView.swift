@@ -7,6 +7,11 @@ struct SearchView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.dismissSearch) private var dismissSearch
     @StateObject private var vm = SearchViewModel()
+    @StateObject private var antra = AntraInlineSearch()
+    @ObservedObject private var antraStore = AntraStore.shared
+    @State private var showAllSongs = false
+    @State private var showAllAlbums = false
+    @State private var showAllArtists = false
     @StateObject private var hiddenAlbums = HiddenAlbumStore.shared
     @StateObject private var networkMonitor = NetworkMonitor.shared
     @Binding var path: NavigationPath
@@ -49,8 +54,6 @@ struct SearchView: View {
                         ProgressView()
                             .controlSize(.large)
                             .tint(Theme.accent)
-                    } else if vm.hasSearched && vm.artists.isEmpty && vm.albums.isEmpty && vm.songs.isEmpty && vm.genres.isEmpty && vm.lyricHits.isEmpty {
-                        noResults
                     } else {
                         results
                     }
@@ -77,9 +80,22 @@ struct SearchView: View {
         }
         .onChangeCompat(of: searchText) { _, new in
             vm.query = new
+            showAllSongs = false
+            showAllAlbums = false
+            showAllArtists = false
+            antra.update(query: new, enabled: !isOffline)
         }
         .onChangeCompat(of: networkMonitor.connection) { _, _ in
             vm.setOffline(isOffline)
+            antra.update(query: searchText, enabled: !isOffline)
+        }
+        .alert(
+            "Antra",
+            isPresented: Binding(get: { antraStore.notice != nil }, set: { if !$0 { antraStore.notice = nil } })
+        ) {
+            Button("OK", role: .cancel) { antraStore.notice = nil }
+        } message: {
+            Text(antraStore.notice ?? "")
         }
         .onChangeCompat(of: hiddenAlbums.revision) { _, _ in
             vm.refreshForVisibilityChange()
@@ -107,6 +123,8 @@ struct SearchView: View {
             )
         case .mix(let mix):
             MixDetailView(mix: mix)
+        case .antraDownloads:
+            AntraView(initialTab: 1)
         }
     }
 
@@ -236,15 +254,16 @@ struct SearchView: View {
         }
     }
 
-    private var noResults: some View {
-        VStack(spacing: 10) {
-            Image(systemName: Symbols.warning)
-                .font(.system(size: 36, weight: .light))
-                .foregroundStyle(Theme.secondaryText)
-            Text(L(.search_no_results, vm.query))
-                .font(.subheadline)
-                .foregroundStyle(Theme.secondaryText)
-        }
+    private var libraryIsEmpty: Bool {
+        vm.hasSearched && vm.artists.isEmpty && vm.albums.isEmpty && vm.songs.isEmpty
+            && vm.genres.isEmpty && vm.lyricHits.isEmpty
+    }
+
+    private var noLibraryResults: some View {
+        Text(L(.search_no_results, vm.query))
+            .font(.subheadline)
+            .foregroundStyle(Theme.secondaryText)
+            .padding(.horizontal, 20)
     }
 
     // MARK: - Results
@@ -252,62 +271,62 @@ struct SearchView: View {
     private var results: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 28) {
-                if !vm.artists.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(L(.home_artists))
-                            .font(.title3.bold())
-                            .foregroundStyle(Theme.primaryText)
-                            .padding(.horizontal, 20)
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            LazyHStack(spacing: 16) {
-                                ForEach(vm.artists) { artist in
-                                    artistCell(artist)
-                                }
-                            }
-                            .padding(.horizontal, 20)
-                        }
-                    }
+                if libraryIsEmpty {
+                    noLibraryResults
                 }
 
-                if !vm.albums.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(L(.media_albums))
-                            .font(.title3.bold())
-                            .foregroundStyle(Theme.primaryText)
-                            .padding(.horizontal, 20)
-                        let columns = Array(
-                            repeating: GridItem(.flexible(), spacing: 16),
-                            count: searchResultGridColumnCount
-                        )
-                        LazyVGrid(columns: columns, spacing: 16) {
-                            ForEach(vm.albums) { album in
-                                Button {
-                                    vm.saveSelectedAlbum(album, typedQuery: searchText)
-                                    open(.album(album))
-                                } label: {
-                                    MediaCard(item: MediaItem(album: album))
-                                        .heroSource(id: album.id)
-                                }
-                                .buttonStyle(.plain)
-                                .albumContextMenu(album)
-                            }
-                        }
-                        .padding(.horizontal, 20)
+                if let top = topResult {
+                    VStack(alignment: .leading, spacing: 0) {
+                        sectionTitle("Top result")
+                        topResultRow(top)
                     }
                 }
 
                 if !vm.songs.isEmpty {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(L(.media_songs))
-                            .font(.title3.bold())
-                            .foregroundStyle(Theme.primaryText)
-                            .padding(.horizontal, 20)
-                        .padding(.bottom, 12)
-                        ForEach(Array(vm.songs.enumerated()), id: \.element.id) { i, song in
+                        sectionTitle(L(.media_songs))
+                        ForEach(shownSongs) { song in
                             searchSongRow(song)
-                            Divider().background(Theme.secondaryText.opacity(0.2)).padding(.leading, 72)
+                            rowDivider
+                        }
+                        if vm.songs.count > shownSongs.count {
+                            showAllButton(count: vm.songs.count) { showAllSongs = true }
                         }
                     }
+                }
+
+                if !vm.albums.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        sectionTitle(L(.media_albums))
+                        ForEach(shownAlbums) { album in
+                            searchAlbumRow(album)
+                            rowDivider
+                        }
+                        if vm.albums.count > shownAlbums.count {
+                            showAllButton(count: vm.albums.count) { showAllAlbums = true }
+                        }
+                    }
+                }
+
+                if !vm.artists.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        sectionTitle(L(.home_artists))
+                        ForEach(shownArtists) { artist in
+                            searchArtistRow(artist)
+                            rowDivider
+                        }
+                        if vm.artists.count > shownArtists.count {
+                            showAllButton(count: vm.artists.count) { showAllArtists = true }
+                        }
+                    }
+                }
+
+                if !isOffline {
+                    AntraInlineResults(
+                        search: antra,
+                        libraryKeys: libraryKeys,
+                        openDownloads: { open(.antraDownloads) }
+                    )
                 }
 
                 if !vm.lyricHits.isEmpty {
@@ -368,6 +387,150 @@ struct SearchView: View {
             }
             .padding(.top, 16)
         }
+    }
+
+    // MARK: - Library result rows
+
+    private enum TopResult {
+        case artist(Artist)
+        case album(Album)
+        case song(Song)
+    }
+
+    /// The closest name match across artists, songs and albums. On a tie an
+    /// artist wins, then a song, then an album.
+    private var topResult: TopResult? {
+        let query = AntraInlineSearch.normalized(vm.query)
+        guard !query.isEmpty else { return nil }
+        func score(_ name: String) -> Int {
+            let text = AntraInlineSearch.normalized(name)
+            if text == query { return 3 }
+            if text.hasPrefix(query) { return 2 }
+            return text.contains(query) ? 1 : 0
+        }
+        var best: (score: Int, result: TopResult)?
+        func consider(_ value: Int, _ result: TopResult) {
+            if value > (best?.score ?? -1) { best = (value, result) }
+        }
+        for artist in vm.artists.prefix(3) { consider(score(artist.name), .artist(artist)) }
+        for song in vm.songs.prefix(3) { consider(score(song.title), .song(song)) }
+        for album in vm.albums.prefix(3) { consider(score(album.name), .album(album)) }
+        guard let best else { return nil }
+        if best.score == 0 {
+            // Nothing matched by name (e.g. a lyric or artist-of-song match):
+            // lead with the first song, as the server ranked it.
+            if let song = vm.songs.first { return .song(song) }
+            if let album = vm.albums.first { return .album(album) }
+        }
+        return best.result
+    }
+
+    @ViewBuilder
+    private func topResultRow(_ top: TopResult) -> some View {
+        switch top {
+        case .artist(let artist): searchArtistRow(artist)
+        case .album(let album): searchAlbumRow(album)
+        case .song(let song): searchSongRow(song)
+        }
+    }
+
+    private var shownSongs: [Song] { showAllSongs ? vm.songs : Array(vm.songs.prefix(6)) }
+    private var shownAlbums: [Album] { showAllAlbums ? vm.albums : Array(vm.albums.prefix(4)) }
+    private var shownArtists: [Artist] { showAllArtists ? vm.artists : Array(vm.artists.prefix(3)) }
+
+    /// What the library list shows, so the same song or album isn't offered
+    /// again as a download.
+    private var libraryKeys: Set<String> {
+        var keys: Set<String> = []
+        for song in vm.songs {
+            keys.insert(AntraInlineSearch.songKey(title: song.title, artist: song.artist ?? ""))
+        }
+        for album in vm.albums {
+            keys.insert(AntraInlineSearch.albumKey(name: album.name, artist: album.artist ?? ""))
+        }
+        return keys
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.title3.bold())
+            .foregroundStyle(Theme.primaryText)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 12)
+    }
+
+    private var rowDivider: some View {
+        Divider().background(Theme.secondaryText.opacity(0.2)).padding(.leading, 72)
+    }
+
+    private func showAllButton(count: Int, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text("Show all \(count)")
+                .font(.subheadline)
+                .foregroundStyle(Theme.accent)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func searchAlbumRow(_ album: Album) -> some View {
+        Button {
+            vm.saveSelectedAlbum(album, typedQuery: searchText)
+            open(.album(album))
+        } label: {
+            HStack(spacing: 12) {
+                ArtworkView(coverArtID: album.coverArt, size: 80, cornerRadius: 6)
+                    .frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(album.name).font(.body).foregroundStyle(Theme.primaryText).lineLimit(1)
+                    Text(albumSubtitle(album)).font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: Symbols.chevron)
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .albumContextMenu(album)
+    }
+
+    private func albumSubtitle(_ album: Album) -> String {
+        var parts = ["Album"]
+        if let artist = album.artist, !artist.isEmpty { parts.append(artist) }
+        if let year = album.year, year > 0 { parts.append(String(year)) }
+        return parts.joined(separator: " · ")
+    }
+
+    private func searchArtistRow(_ artist: Artist) -> some View {
+        Button {
+            vm.saveSelectedArtist(artist, typedQuery: searchText)
+            open(.artist(artist))
+        } label: {
+            HStack(spacing: 12) {
+                ArtworkView(coverArtID: artist.coverArt, artistID: artist.id, size: 80, cornerRadius: 22)
+                    .frame(width: 44, height: 44)
+                    .clipShape(Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(artist.name).font(.body).foregroundStyle(Theme.primaryText).lineLimit(1)
+                    Text("Artist").font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: Symbols.chevron)
+                    .font(.caption)
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func recentSearchRow(_ item: SearchHistoryItem) -> some View {
@@ -553,7 +716,8 @@ struct SearchView: View {
                     .frame(width: 44, height: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(song.title).font(.body).foregroundStyle(Theme.primaryText).lineLimit(1)
-                    Text(song.artist ?? "").font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
+                    Text(["Song", song.artist ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(1)
                 }
                 Spacer()
             }
@@ -653,6 +817,7 @@ enum SearchRoute: Hashable {
     case artist(Artist)
     case genre(String)
     case mix(MusicMix)
+    case antraDownloads
 }
 
 private struct GenreHomeData: Sendable {

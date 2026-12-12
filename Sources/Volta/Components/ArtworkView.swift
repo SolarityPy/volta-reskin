@@ -47,13 +47,37 @@ struct ArtworkView: View {
         .task(id: artworkTaskID) { await load() }
     }
 
+    static let thumbnailPixels = 300
+
+    /// `size` at each call site was written as a rough point size, which on a
+    /// 3x screen asked the server for a third of the pixels needed. This maps
+    /// it to real pixels in a few steps, so covers are sharp and the cache
+    /// only holds a handful of sizes per cover.
+    static func pixels(forPointSize size: Int?) -> Int? {
+        guard let size else { return nil }
+        if size <= 120 { return thumbnailPixels }
+        if size <= 260 { return 600 }
+        if size <= 400 { return 900 }
+        return 1500
+    }
+
     private var artworkTaskID: String {
         "\(AppState.shared.isOfflineMode ? "offline" : "online")|\(artistID ?? "")|\(coverArtID ?? "")"
     }
 
     private func load() async {
         isLoading = true
-        let requestedSize = RuntimeCompatibility.cappedArtworkSize(size)
+        let pixels = Self.pixels(forPointSize: size)
+        let requestedSize = RuntimeCompatibility.cappedArtworkSize(pixels)
+        // Big covers: show a small one right away, then swap in the sharp one.
+        if image == nil, let pixels, pixels > Self.thumbnailPixels, !AppState.shared.isOfflineMode,
+           let thumbSize = RuntimeCompatibility.cappedArtworkSize(Self.thumbnailPixels),
+           let thumbURL = AppState.shared.client?.coverArtURL(id: coverArtID, size: thumbSize),
+           let thumb = await ArtworkLoader.shared.image(for: thumbURL, maxPixelSize: thumbSize),
+           !Task.isCancelled {
+            image = cropsImageToSquare ? thumb.centerCroppedSquare() : thumb
+            isLoading = false
+        }
         // Some servers ignore the size param; cap decode size here too.
         let loaded: UIImage?
         if !AppState.shared.isOfflineMode,

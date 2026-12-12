@@ -11,6 +11,13 @@ Every push to `main` builds an **unsigned** `.ipa` on GitHub Actions ([Build uns
 2. Sideload it with your own Apple ID: SideStore, AltStore or Sideloadly will sign it on install. A free Apple ID re-signs every 7 days.
 3. Signing changes the bundle ID to one on your team, so App Groups (the home screen widgets) and some entitlements may not work on a free account. Playback does not depend on them.
 
+## What this fork adds
+
+- **Get music (Antra)**: search and download songs into the library from inside the app (Search tab, or Settings > Library). Needs the Antra address reachable from the phone, which in this setup means Tailscale. Tap a song to download it and play it when it lands.
+- **Song edits**: per-song speed, bass, distortion and reverb (player menu > Edit this song), with presets and reset for a song, a playlist, an album or everything.
+- **Player designs**: Settings > Appearance > Player design. Classic, Square cover, Compact with queue, Vinyl, Lyrics first.
+- **Lock screen**: full cover on iOS 26 and later through the system's tall artwork slot.
+
 The build passes no secrets and does no signing. Same GPL-3.0 terms as upstream apply to the IPA; the source for any build is the commit in its file name.
 
 

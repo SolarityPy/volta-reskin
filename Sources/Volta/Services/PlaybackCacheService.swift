@@ -348,6 +348,13 @@ final class PlaybackCacheService {
             return
         }
 
+        // Sleeve: while you are downloading, don't compete for bandwidth with
+        // speculative full-file prefetches of the queue.
+        guard DownloadService.shared.transfers.isEmpty else {
+            recordEvent("Prefetch skipped: downloads in progress")
+            return
+        }
+
         var seen: Set<String> = []
         let candidates = songs.filter { seen.insert($0.id).inserted }.prefix(limit)
         for song in candidates {

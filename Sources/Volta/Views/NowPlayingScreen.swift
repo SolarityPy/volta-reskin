@@ -79,6 +79,13 @@ struct NowPlayingScreen: View {
     @AppStorage("stylizedPlayerCover") private var stylizedPlayerCover = false
     // observe accent so player controls retint live on change
     @AppStorage("accentColorName") private var accentColorName = "lime"
+    @AppStorage(PlayerDesign.storageKey) private var playerDesignRaw = PlayerDesign.defaultDesign.rawValue
+    @AppStorage(PlayerCoverCorners.storageKey) private var coverCornersRaw = PlayerCoverCorners.defaultCorners.rawValue
+    @AppStorage(PlayerTextSize.storageKey) private var textSizeRaw = PlayerTextSize.defaultSize.rawValue
+    @AppStorage(PlayerLookSettings.accentFromCoverKey) private var accentFromCover = false
+    @AppStorage(PlayerLookSettings.thickScrubberKey) private var thickScrubber = false
+    @State private var coverAccent: Color?
+    @State private var coverAccentID: String?
 
     // skip/prev nudge animation
     @State private var skipNudge: CGFloat = 0
@@ -193,16 +200,73 @@ struct NowPlayingScreen: View {
     private var playerBackgroundSurface: some View {
         Theme.background
     }
-    /// Accent used inside the player.
-    private var playerAccent: Color { Theme.accent }
+    /// Accent used inside the player: the app accent, or a colour from the
+    /// cover when that is switched on.
+    private var playerAccent: Color {
+        accentFromCover ? (coverAccent ?? Theme.accent) : Theme.accent
+    }
+    private var design: PlayerDesign {
+        PlayerDesign(rawValue: playerDesignRaw) ?? PlayerDesign.defaultDesign
+    }
+    private var coverCorners: PlayerCoverCorners {
+        PlayerCoverCorners(rawValue: coverCornersRaw) ?? PlayerCoverCorners.defaultCorners
+    }
+    private var textSize: PlayerTextSize {
+        PlayerTextSize(rawValue: textSizeRaw) ?? PlayerTextSize.defaultSize
+    }
+
+    private func refreshCoverAccent() {
+        guard accentFromCover, let image = audio.currentArtwork else {
+            if !accentFromCover { coverAccent = nil; coverAccentID = nil }
+            return
+        }
+        let id = audio.currentSong?.coverArt ?? audio.currentSong?.id
+        guard id != coverAccentID || coverAccent == nil else { return }
+        coverAccentID = id
+        coverAccent = PlayerLookSettings.accent(from: image)
+    }
+
+    /// Compact opens on the queue and Lyrics first on the lyrics, with no
+    /// animation, as if the player had always been there.
+    private func applyOpeningTab() {
+        let tab = design.openingTab
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            activeTab = tab
+            showQueueHistory = false
+            queueTransitionProgress = tab == .queue ? 1 : 0
+            lyricsTransitionProgress = tab == .lyrics ? 1 : 0
+            queueStageOpacity = tab == .lyrics ? 0 : 1
+            lyricsStageOpacity = tab == .lyrics ? 1 : 0
+        }
+    }
+
+    /// The cover on the Now Playing stage, before it shrinks into a header.
+    private func coverSourceRect(width: CGFloat, stageHeight: CGFloat) -> CGRect {
+        if prefersFullBleedCover {
+            return CGRect(x: 0, y: -24, width: width, height: width)
+        }
+        let standardSide = max(0, width - 48)
+        // Leave room for the title block under the cover on short screens.
+        let room = stageHeight - 8 - 42 - (textSize.titlePoints + 48)
+        let side = max(120, min(standardSide, room))
+        return CGRect(x: 24, y: 8, width: side, height: side)
+    }
+
+    private func coverSourceCornerRadius(side: CGFloat) -> CGFloat {
+        if prefersFullBleedCover { return 0 }
+        if design == .vinyl { return side / 2 }
+        return coverCorners.radius
+    }
+
+    private func titleSourceY(cover: CGRect) -> CGFloat {
+        prefersFullBleedCover ? cover.maxY + 22 : cover.maxY + 26
+    }
     var body: some View {
         GeometryReader { rootGeometry in
             ZStack {
                 fixedPlayerBackground(in: rootGeometry.size)
-
-                if usesFullScreenArtwork {
-                    fullScreenArtworkLayer(in: rootGeometry.size)
-                }
 
                 if isPhoneLandscape {
                     phoneLandscapeLayout
@@ -358,6 +422,8 @@ struct NowPlayingScreen: View {
                 onDismissDragChanged(pendingDragOffset)
             }
             refreshPlayerBackground(animated: false)
+            refreshCoverAccent()
+            applyOpeningTab()
             // Hold the scrubber's high-frequency schedule until the open
             // transition (0.4s) has settled, then let the time labels animate live.
             Task { @MainActor in
@@ -378,6 +444,16 @@ struct NowPlayingScreen: View {
         }
         .onChangeCompat(of: audio.currentArtwork == nil) { _, _ in
             refreshPlayerBackground(animated: true)
+            refreshCoverAccent()
+        }
+        .onChangeCompat(of: audio.currentSong?.coverArt) { _, _ in
+            refreshCoverAccent()
+        }
+        .onChangeCompat(of: accentFromCover) { _, _ in
+            refreshCoverAccent()
+        }
+        .onChangeCompat(of: playerDesignRaw) { _, _ in
+            applyOpeningTab()
         }
         .onChangeCompat(of: dynamicBackground) { _, _ in
             refreshPlayerBackground(animated: true)
@@ -408,51 +484,12 @@ struct NowPlayingScreen: View {
             .reportPlayerDismissDebugFrame(.surface)
     }
 
-    // MARK: - Full-screen artwork (phone portrait)
-
-    private var usesFullScreenArtwork: Bool {
-        !isPhoneLandscape && sizeClass != .regular
-    }
-
-    /// 0 on Now Playing, 1 once queue or lyrics has taken over the stage.
-    /// Driven by the animated tab progress, so fades follow the hero motion.
-    private var stageCoverage: CGFloat {
-        min(1, max(queueTransitionProgress, lyricsTransitionProgress))
-    }
-
-    private func fullScreenArtworkLayer(in size: CGSize) -> some View {
-        let width = size.width + stableSafeAreaInsets.leading + stableSafeAreaInsets.trailing
-        let height = size.height + stableSafeAreaInsets.top + stableSafeAreaInsets.bottom
-        let centerX = (size.width + stableSafeAreaInsets.trailing - stableSafeAreaInsets.leading) / 2
-        let centerY = (size.height + stableSafeAreaInsets.bottom - stableSafeAreaInsets.top) / 2
-
-        return FullScreenPlayerArtwork(
-            album: audio.currentSong?.album,
-            artist: audio.currentSong?.albumArtist ?? audio.currentSong?.artist,
-            stillImage: audio.currentArtwork,
-            animatedImage: audio.currentLiveArtwork?.animatedImage,
-            isActive: activeTab == .nowPlaying && !hidesArtworkForDismissal
-        )
-        .frame(width: width, height: height)
-        .position(x: centerX, y: centerY)
-        .opacity(1 - stageCoverage)
-        .id(audio.currentSong?.albumId ?? audio.currentSong?.album ?? audio.currentSong?.id)
-        .transition(.opacity)
-        .animation(trackChangeAnimation, value: audio.currentSong?.albumId ?? audio.currentSong?.album)
-        .allowsHitTesting(false)
-    }
-
     private static func portraitControlsHeight(for height: CGFloat) -> CGFloat {
         min(320, max(280, height * 0.37))
     }
 
     private static func portraitStageHeight(for height: CGFloat) -> CGFloat {
         max(0, height - 24 - portraitControlsHeight(for: height))
-    }
-
-    /// Where the title block sits on Now Playing: just above the scrubber.
-    private static func fullScreenInfoY(stageHeight: CGFloat) -> CGFloat {
-        max(0, stageHeight - 84)
     }
 
     private var playerDismissViewportHeight: CGFloat {
@@ -509,9 +546,7 @@ struct NowPlayingScreen: View {
                     // Solid mode retains the exact 1.3.1 lower surface. In
                     // gradient mode, keep it transparent so the same gradient
                     // continues through the controls without a color seam.
-                    // Clear over the full-screen cover; solid once queue or
-                    // lyrics covers the stage.
-                    .background(playerBackgroundFadeColor.opacity(stageCoverage))
+                    .background(playerBackgroundFadeColor)
                     .zIndex(5)
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
@@ -527,7 +562,7 @@ struct NowPlayingScreen: View {
     // Sleeve: the cover is always edge to edge and square, starting at the
     // top safe-area edge.
     private var prefersFullBleedCover: Bool {
-        true
+        design == .square
     }
 
     /// A persistent portrait stage keeps the scrubber and every control below
@@ -546,10 +581,12 @@ struct NowPlayingScreen: View {
 
         let compactSide: CGFloat = 72
         let standardSide = max(0, width - 48)
-        let sourceX: CGFloat = prefersFullBleedCover ? 0 : 24
-        let sourceY: CGFloat = prefersFullBleedCover ? -24 : 8
-        let sourceWidth: CGFloat = prefersFullBleedCover ? width : standardSide
-        let sourceHeight: CGFloat = prefersFullBleedCover ? width : standardSide
+        let coverStageHeight = Self.portraitStageHeight(for: geo.size.height)
+        let sourceRect = coverSourceRect(width: width, stageHeight: coverStageHeight)
+        let sourceX: CGFloat = sourceRect.minX
+        let sourceY: CGFloat = sourceRect.minY
+        let sourceWidth: CGFloat = sourceRect.width
+        let sourceHeight: CGFloat = sourceRect.height
         let targetX: CGFloat = 24
         let targetY: CGFloat = 8
         let artworkX = interpolate(sourceX, targetX, artworkProgress)
@@ -559,10 +596,14 @@ struct NowPlayingScreen: View {
         let artworkRenderScale = sourceWidth > 0 ? artworkWidth / sourceWidth : 1
         let scaledArtworkHeight = sourceHeight * artworkRenderScale
         let artworkCropOffset = (artworkHeight - scaledArtworkHeight) / 2
-        let sourceCornerRadius: CGFloat = prefersFullBleedCover ? 0 : 18
-        let cornerRadius = interpolate(sourceCornerRadius, 0, artworkProgress)
+        let sourceCornerRadius = coverSourceCornerRadius(side: sourceWidth)
+        // A record stays round all the way into the small header.
+        let cornerRadius = design == .vinyl && !prefersFullBleedCover
+            ? artworkWidth / 2
+            : interpolate(sourceCornerRadius, 0, artworkProgress)
         let normalPlaybackScale: CGFloat = {
             guard !prefersFullBleedCover,
+                  design != .vinyl,
                   artworkAnimation,
                   !PerformanceMode.reduceAnimations else { return 1 }
             return audio.isPlaying ? 1 : 0.88
@@ -576,7 +617,7 @@ struct NowPlayingScreen: View {
         // The invisible standard scaffold is deliberately used for both cover
         // styles. A live artwork arriving can no longer move the scrubber.
         let standardInfoY = standardSide + 50
-        let sourceInfoY = Self.fullScreenInfoY(stageHeight: Self.portraitStageHeight(for: geo.size.height))
+        let sourceInfoY = titleSourceY(cover: sourceRect)
         let compactSourceInfoY = targetY + compactSide + 12
         let trackInfoY = interpolate(sourceInfoY, compactSourceInfoY, artworkProgress)
         let queueTravel = max(0, standardSide - compactSide)
@@ -622,11 +663,8 @@ struct NowPlayingScreen: View {
                         .frame(width: artworkWidth, height: artworkHeight, alignment: .topLeading)
                         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                         .shadow(
-                            color: .black.opacity(
-                                prefersFullBleedCover ? 0 : 0.4 * (1 - artworkProgress)
-                            ),
-                            radius: 20,
-                            y: 10
+                            color: .clear,
+                            radius: 0
                         )
                         .scaleEffect(artworkScale)
                         .animation(
@@ -642,9 +680,7 @@ struct NowPlayingScreen: View {
                             onArtworkFrameChange(frame)
                         }
                         .reportPlayerDismissDebugFrame(.artwork)
-                        // On Now Playing the full-screen cover stands in for
-                        // this one; it fades in as it shrinks into the header.
-                        .opacity(hidesArtworkForDismissal ? 0 : transitionHeaderOpacity * smoothStep(progress, from: 0, to: 0.3))
+                        .opacity(hidesArtworkForDismissal ? 0 : transitionHeaderOpacity)
                         .id(audio.currentSong?.id)
                         .transition(trackChangeTransition)
                         .animation(trackChangeAnimation, value: audio.currentSong?.id)
@@ -702,10 +738,12 @@ struct NowPlayingScreen: View {
 
         let compactSide: CGFloat = 48
         let standardSide = max(0, width - 48)
-        let sourceX: CGFloat = prefersFullBleedCover ? 0 : 24
-        let sourceY: CGFloat = prefersFullBleedCover ? -24 : 8
-        let sourceWidth: CGFloat = prefersFullBleedCover ? width : standardSide
-        let sourceHeight: CGFloat = prefersFullBleedCover ? width : standardSide
+        let coverStageHeight = stageHeight
+        let sourceRect = coverSourceRect(width: width, stageHeight: coverStageHeight)
+        let sourceX: CGFloat = sourceRect.minX
+        let sourceY: CGFloat = sourceRect.minY
+        let sourceWidth: CGFloat = sourceRect.width
+        let sourceHeight: CGFloat = sourceRect.height
         let targetX: CGFloat = 20
         let targetY: CGFloat = 4
         let artworkX = interpolate(sourceX, targetX, artworkProgress)
@@ -715,10 +753,14 @@ struct NowPlayingScreen: View {
         let artworkRenderScale = sourceWidth > 0 ? artworkWidth / sourceWidth : 1
         let scaledArtworkHeight = sourceHeight * artworkRenderScale
         let artworkCropOffset = (artworkHeight - scaledArtworkHeight) / 2
-        let sourceCornerRadius: CGFloat = prefersFullBleedCover ? 0 : 18
-        let cornerRadius = interpolate(sourceCornerRadius, 0, artworkProgress)
+        let sourceCornerRadius = coverSourceCornerRadius(side: sourceWidth)
+        // A record stays round all the way into the small header.
+        let cornerRadius = design == .vinyl && !prefersFullBleedCover
+            ? artworkWidth / 2
+            : interpolate(sourceCornerRadius, 0, artworkProgress)
         let normalPlaybackScale: CGFloat = {
             guard !prefersFullBleedCover,
+                  design != .vinyl,
                   artworkAnimation,
                   !PerformanceMode.reduceAnimations else { return 1 }
             return audio.isPlaying ? 1 : 0.88
@@ -729,7 +771,7 @@ struct NowPlayingScreen: View {
             smoothStep(progress, from: 0, to: 0.30)
         )
 
-        let sourceInfoY = Self.fullScreenInfoY(stageHeight: stageHeight)
+        let sourceInfoY = titleSourceY(cover: sourceRect)
         let compactSourceInfoY = targetY + compactSide + 8
         let trackInfoY = interpolate(sourceInfoY, compactSourceInfoY, artworkProgress)
         let bodyTravel = max(0, standardSide - compactSide)
@@ -762,9 +804,8 @@ struct NowPlayingScreen: View {
                 .frame(width: artworkWidth, height: artworkHeight, alignment: .topLeading)
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .shadow(
-                    color: .black.opacity(prefersFullBleedCover ? 0 : 0.4 * (1 - artworkProgress)),
-                    radius: 20,
-                    y: 10
+                    color: .clear,
+                    radius: 0
                 )
                 .scaleEffect(artworkScale)
                 .animation(.spring(response: 0.5, dampingFraction: 0.75), value: audio.isPlaying)
@@ -774,7 +815,7 @@ struct NowPlayingScreen: View {
                     onArtworkFrameChange(frame)
                 }
                 .reportPlayerDismissDebugFrame(.artwork)
-                .opacity(hidesArtworkForDismissal ? 0 : smoothStep(progress, from: 0, to: 0.3))
+                .opacity(hidesArtworkForDismissal ? 0 : 1)
                 .id(audio.currentSong?.id)
                 .transition(trackChangeTransition)
                 .animation(trackChangeAnimation, value: audio.currentSong?.id)
@@ -843,7 +884,20 @@ struct NowPlayingScreen: View {
         }
     }
 
+    @ViewBuilder
     private var portraitArtworkSurface: some View {
+        if design == .vinyl && !prefersFullBleedCover {
+            VinylCoverView(
+                image: audio.currentArtwork,
+                isSpinning: audio.isPlaying && activeTab == .nowPlaying && !hidesArtworkForDismissal,
+                audio: audio
+            )
+        } else {
+            squareArtworkSurface
+        }
+    }
+
+    private var squareArtworkSurface: some View {
         ZStack {
             Color(white: 0.12)
             if shouldRenderLivePortraitArtwork,
@@ -2102,14 +2156,14 @@ struct NowPlayingScreen: View {
             }
             OverflowSlidingText(
                 text: audio.currentSong?.title ?? " ",
-                font: .system(size: 30, weight: .heavy),
-                uiFont: .systemFont(ofSize: 30, weight: .heavy),
+                font: .system(size: textSize.titlePoints, weight: design == .square ? .heavy : .bold),
+                uiFont: .systemFont(ofSize: textSize.titlePoints, weight: design == .square ? .heavy : .bold),
                 color: Theme.primaryText
             )
             .frame(maxWidth: .infinity, alignment: .leading)
             Button { presentArtistAlbumPicker() } label: {
                 trackByline
-                    .font(.system(size: 17))
+                    .font(.system(size: textSize.bylinePoints))
                     .lineLimit(1)
                     .opacity((isFetchingArtist || isFetchingAlbum) ? 0.5 : 1)
             }
@@ -2181,6 +2235,7 @@ struct NowPlayingScreen: View {
                     duration: total,
                     currentTime: t,
                     accent: playerAccent,
+                    thick: thickScrubber,
                     scrubbing: $scrubbing,
                     scrubTime: $scrubTime,
                     onSeek: { audio.seek(to: $0) }
@@ -2254,6 +2309,7 @@ struct NowPlayingScreen: View {
         var parts: [String] = []
         if edit.changesSpeed { parts.append(String(format: "%.2fx", edit.speed)) }
         if edit.bassDB >= 0.05 { parts.append("bass") }
+        if edit.distortion >= 0.005 { parts.append("distortion") }
         if edit.reverb >= 0.005 { parts.append("reverb") }
         return parts.joined(separator: ", ")
     }
@@ -2659,6 +2715,47 @@ struct NowPlayingScreen: View {
         }
         let s = Int(t)
         return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// The cover as the label of a record. It turns with the playback position,
+/// so it stops when the music stops and picks up where it was.
+private struct VinylCoverView: View {
+    let image: UIImage?
+    let isSpinning: Bool
+    let audio: AudioPlayer
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isSpinning)) { _ in
+            GeometryReader { geo in
+                let side = min(geo.size.width, geo.size.height)
+                ZStack {
+                    Circle().fill(Color.black)
+                    Circle().stroke(Color.white.opacity(0.10), lineWidth: 1)
+                        .frame(width: side * 0.94, height: side * 0.94)
+                    Circle().stroke(Color.white.opacity(0.07), lineWidth: 1)
+                        .frame(width: side * 0.82, height: side * 0.82)
+                    Circle().stroke(Color.white.opacity(0.07), lineWidth: 1)
+                        .frame(width: side * 0.70, height: side * 0.70)
+                    Group {
+                        if let image {
+                            Image(uiImage: image)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                        } else {
+                            Color(white: 0.2)
+                        }
+                    }
+                    .frame(width: side * 0.58, height: side * 0.58)
+                    .clipShape(Circle())
+                    Circle().fill(Theme.background)
+                        .frame(width: side * 0.035, height: side * 0.035)
+                }
+                .frame(width: side, height: side)
+                .rotationEffect(.degrees(audio.playbackTimeSnapshot().elapsed * 36))
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
     }
 }
 
@@ -3223,13 +3320,14 @@ private struct ScrubBar: View {
     let duration: TimeInterval
     let currentTime: TimeInterval
     var accent: Color = Theme.accent
+    var thick = false
     @Binding var scrubbing: Bool
     @Binding var scrubTime: TimeInterval
     let onSeek: (TimeInterval) -> Void
 
     var body: some View {
         GeometryReader { geo in
-            let trackHeight: CGFloat = scrubbing ? 8 : 4
+            let trackHeight: CGFloat = (thick ? 8 : 4) + (scrubbing ? 4 : 0)
             let progress = duration > 0 ? min(1, max(0, currentTime / duration)) : 0
             let fillWidth = max(0, min(geo.size.width, geo.size.width * CGFloat(progress)))
             Rectangle().fill(Theme.track)

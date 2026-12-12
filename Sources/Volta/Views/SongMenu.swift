@@ -25,6 +25,7 @@ struct SongMenu<Trigger: View>: View {
 
     @EnvironmentObject private var appState: AppState
     @StateObject private var tasteStore = TasteStore.shared
+    @ObservedObject private var hiddenStore = HiddenAlbumStore.shared
     @State private var sheet: SongMenuSheet? = nil
 
     private var audio: AudioPlayer { appState.audioPlayer }
@@ -77,6 +78,11 @@ struct SongMenu<Trigger: View>: View {
                         Label(L(.action_add_to_playlist), systemImage: Symbols.addToPlaylist)
                     }
                 }
+                Button {
+                    AppleMusicSendStore.shared.sendNow(song)
+                } label: {
+                    Label("Send to Apple Music", systemImage: "arrow.up.forward.app")
+                }
             }
 
             Section {
@@ -102,6 +108,32 @@ struct SongMenu<Trigger: View>: View {
                 }
                 Button(action: shareSong) {
                     Label(L(.action_share), systemImage: Symbols.share)
+                }
+            }
+
+            Section {
+                if dlState == .downloaded {
+                    Button(role: .destructive) {
+                        LibraryRemoval.removeDownload(song: song)
+                    } label: {
+                        Label("Remove download", systemImage: "iphone.slash")
+                    }
+                }
+                if hiddenStore.isSongItselfHidden(song.id) {
+                    Button {
+                        hiddenStore.unhideSong(id: song.id)
+                    } label: {
+                        Label("Unhide", systemImage: "eye")
+                    }
+                } else {
+                    Button {
+                        LibraryRemoval.hide(song: song)
+                    } label: {
+                        Label("Hide from library", systemImage: "eye.slash")
+                    }
+                }
+                ServerDeleteMenuButton(title: "Delete from server") {
+                    LibraryRemoval.deleteFromServer(song: song)
                 }
             }
 
@@ -135,7 +167,7 @@ struct SongMenu<Trigger: View>: View {
         guard !appState.isLocalMode else { return }
         switch dlState {
         case .notDownloaded: DownloadService.shared.download(song: song)
-        case .downloaded:    DownloadService.shared.removeDownload(for: song)
+        case .downloaded:    LibraryRemoval.removeDownload(song: song)
         case .downloading:   DownloadService.shared.cancelDownload(for: song)
         }
     }
@@ -182,6 +214,29 @@ extension SongMenu where Trigger == AnyView {
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             )
+        }
+    }
+}
+
+/// "Delete from server" for menus. When the delete helper isn't set up the
+/// button is disabled and the reason is shown under it, instead of a button
+/// that pretends.
+struct ServerDeleteMenuButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        if let blocker = LibraryRemoval.serverDeleteBlocker {
+            Button {} label: {
+                Text(title)
+                Text(blocker)
+                Image(systemName: "trash.slash")
+            }
+            .disabled(true)
+        } else {
+            Button(role: .destructive, action: action) {
+                Label(title, systemImage: Symbols.trash)
+            }
         }
     }
 }

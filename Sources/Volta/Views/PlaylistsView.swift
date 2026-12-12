@@ -160,6 +160,10 @@ struct PlaylistsView: View {
                 await vm.load(client: client)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .appleMusicPlaylistChanged)) { _ in
+            guard !appState.isOfflineMode, let client = appState.client else { return }
+            Task { await vm.load(client: client) }
+        }
         .task(id: dynamicEvaluationKey) {
             await refreshDynamicPlaylists()
         }
@@ -1556,7 +1560,7 @@ private struct SmartPlaylistDetailView: View {
             }
             .buttonStyle(.plain)
 
-            DownloadAlbumButton(songs: songs)
+            DownloadAlbumButton(songs: songs, name: currentPlaylist.name)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 20)

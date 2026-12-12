@@ -242,13 +242,17 @@ extension SettingsView {
     @ViewBuilder
     var audioSection: some View {
         let s = "Audio"
-        if sectionVisible(s, [["volume normalization", "replaygain", "replay gain", "normalize", "loudness"], ["equalizer", "eq", "bands", "graphic"], ["mono audio", "mono", "accessibility", "downmix"], ["spatial widener", "spatial", "3d", "stereo", "widener", "spatialize"]]) {
+        if sectionVisible(s, [["volume normalization", "replaygain", "replay gain", "normalize", "loudness"], ["equalizer", "eq", "bands", "graphic"], ["song edits", "reset edits", "sped up", "bass boost", "reverb"], ["mono audio", "mono", "accessibility", "downmix"], ["spatial widener", "spatial", "3d", "stereo", "widener", "spatialize"]]) {
             Section(sectionTitle(s)) {
                 if rowVisible(s, ["equalizer", "eq", "bands", "graphic"]) {
                     SettingsDetailNavigationLink(.equalizer) {
                         Label(L(.settings_equalizer), systemImage: "slider.vertical.3")
                     }
                     .foregroundStyle(Theme.primaryText)
+                }
+
+                if rowVisible(s, ["song edits", "reset edits", "sped up", "bass boost", "reverb"]) {
+                    SongEditsResetAllRow()
                 }
 
                 if rowVisible(s, ["volume normalization", "replaygain", "replay gain", "normalize", "loudness"]) {

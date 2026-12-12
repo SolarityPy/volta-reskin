@@ -11,7 +11,7 @@ final class CarPlayController: NSObject {
     // Cap rows so we don't fan out hundreds of artwork loads on connect; lists
     // are also truncated by the system while the car is in motion anyway.
     private static let maxRows = 80
-    private static let listImageSize = 120
+    private static let listImageSize = 300
 
     private var interfaceController: CPInterfaceController?
     private var clientObserver: NSObjectProtocol?

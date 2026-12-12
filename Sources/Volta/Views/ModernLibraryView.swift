@@ -459,6 +459,9 @@ struct ModernLibraryView: View {
                 .task(id: "\(appState.currentServer?.id ?? "none")|\(appState.isOfflineMode)") {
                     await loadLibrary()
                 }
+                .onReceive(NotificationCenter.default.publisher(for: .antraLibraryChanged)) { _ in
+                    Task { await loadLibrary() }
+                }
             } else {
                 // Do not leave a retained ScrollView full of image placeholders
                 // (and their repeat-forever shimmers) competing with the player.
@@ -1080,6 +1083,10 @@ private struct ModernLibraryCollectionView: View {
             if source == .server, let client = appState.client {
                 await vm.load(client: client)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .antraLibraryChanged)) { _ in
+            guard source == .server, let client = appState.client else { return }
+            Task { await vm.load(client: client) }
         }
     }
 

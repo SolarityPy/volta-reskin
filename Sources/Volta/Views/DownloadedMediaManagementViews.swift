@@ -71,9 +71,10 @@ struct DownloadedSongsManagerView: View {
                             .onTapGesture { isSelecting ? toggle(item.id) : play(item) }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 if !isSelecting {
-                                    Button(role: .destructive) { delete(item) } label: {
-                                        Label(L(.action_delete), systemImage: Symbols.trash)
+                                    Button { delete(item) } label: {
+                                        Label("Remove download", systemImage: Symbols.trash)
                                     }
+                                    .tint(.red)
                                 }
                             }
                     }
@@ -122,9 +123,16 @@ struct DownloadedSongsManagerView: View {
     }
 
     private func delete(_ item: DownloadedTrackItem) {
-        downloadService.removeDownload(id: item.id)
-        items.removeAll { $0.id == item.id }
-        onStorageChanged()
+        let title = item.song?.title ?? item.fileName
+        ConfirmDialog.ask(
+            title: "Remove download?",
+            message: "\"\(title)\" is removed from this phone only. It stays in your library. Frees \(LibraryRemoval.sizeText(item.bytes)).",
+            confirm: "Remove download"
+        ) {
+            downloadService.removeDownload(id: item.id)
+            items.removeAll { $0.id == item.id }
+            onStorageChanged()
+        }
     }
 
     private func toggle(_ id: String) {
@@ -183,9 +191,10 @@ struct DownloadedAlbumsManagerView: View {
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             if !isSelecting {
-                                Button(role: .destructive) { delete(album) } label: {
-                                    Label(L(.action_delete), systemImage: Symbols.trash)
+                                Button { delete(album) } label: {
+                                    Label("Remove download", systemImage: Symbols.trash)
                                 }
+                                .tint(.red)
                             }
                         }
                     }
@@ -241,9 +250,16 @@ struct DownloadedAlbumsManagerView: View {
     }
 
     private func delete(_ album: DownloadedAlbumItem) {
-        downloadService.removeDownloads(ids: album.tracks.map(\.id))
-        albums.removeAll { $0.id == album.id }
-        onStorageChanged()
+        let count = album.tracks.count == 1 ? "1 downloaded song" : "\(album.tracks.count) downloaded songs"
+        ConfirmDialog.ask(
+            title: "Remove download?",
+            message: "\(count) in \"\(album.name)\" are removed from this phone only. They stay in your library. Frees \(LibraryRemoval.sizeText(album.bytes)).",
+            confirm: "Remove download"
+        ) {
+            downloadService.removeDownloads(ids: album.tracks.map(\.id))
+            albums.removeAll { $0.id == album.id }
+            onStorageChanged()
+        }
     }
 
     private func toggle(_ id: String) {
@@ -297,9 +313,10 @@ private struct DownloadedAlbumContentsView: View {
                         .onTapGesture { isSelecting ? toggle(item.id) : play(item) }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             if !isSelecting {
-                                Button(role: .destructive) { delete(item) } label: {
-                                    Label(L(.action_delete), systemImage: Symbols.trash)
+                                Button { delete(item) } label: {
+                                    Label("Remove download", systemImage: Symbols.trash)
                                 }
+                                .tint(.red)
                             }
                         }
                 }
@@ -343,9 +360,16 @@ private struct DownloadedAlbumContentsView: View {
     private var totalBytes: Int64 { tracks.reduce(0) { $0 + $1.bytes } }
 
     private func delete(_ item: DownloadedTrackItem) {
-        downloadService.removeDownload(id: item.id)
-        tracks.removeAll { $0.id == item.id }
-        onStorageChanged()
+        let title = item.song?.title ?? item.fileName
+        ConfirmDialog.ask(
+            title: "Remove download?",
+            message: "\"\(title)\" is removed from this phone only. It stays in your library. Frees \(LibraryRemoval.sizeText(item.bytes)).",
+            confirm: "Remove download"
+        ) {
+            downloadService.removeDownload(id: item.id)
+            tracks.removeAll { $0.id == item.id }
+            onStorageChanged()
+        }
     }
 
     private func toggle(_ id: String) {

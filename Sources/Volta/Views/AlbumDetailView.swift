@@ -483,6 +483,13 @@ struct AlbumDetailView: View {
     // MARK: - Action row
 
     private var actionRow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            actionButtons
+            SongEditsResetRow(songs: vm.songs, scope: "album")
+        }
+    }
+
+    private var actionButtons: some View {
         HStack(spacing: 14) {
             Button {
                 let songs = vm.songs
@@ -517,7 +524,7 @@ struct AlbumDetailView: View {
             }
             .buttonStyle(.plain)
 
-            DownloadAlbumButton(songs: vm.songs)
+            DownloadAlbumButton(songs: vm.songs, name: vm.album.name)
 
             Menu {
                 RatingMenuItem(
@@ -527,6 +534,19 @@ struct AlbumDetailView: View {
                     favoriteSymbol: Symbols.starEmpty,
                     favoriteAction: favoriteAlbum
                 )
+                Section {
+                    Button(role: .destructive) {
+                        LibraryRemoval.removeDownloads(ids: vm.songs.map(\.id), name: vm.album.name)
+                    } label: {
+                        Label("Remove download", systemImage: "iphone.slash")
+                    }
+                    Button { LibraryRemoval.hide(album: vm.album) } label: {
+                        Label("Hide from library", systemImage: "eye.slash")
+                    }
+                    ServerDeleteMenuButton(title: "Delete album from server") {
+                        LibraryRemoval.deleteFromServer(album: vm.album, songs: vm.songs)
+                    }
+                }
             } label: {
                 Image(systemName: Symbols.more)
                     .font(.system(size: 17, weight: .semibold))
@@ -738,12 +758,21 @@ struct AlbumDetailView: View {
 
 struct DownloadAlbumButton: View {
     let songs: [Song]
+    /// Album or playlist name, for the "Remove download?" confirm.
+    var name: String? = nil
     @EnvironmentObject private var appState: AppState
+    // Without this the button never redrew after a tap: no ring, no progress.
+    @ObservedObject private var downloads = DownloadService.shared
 
     var body: some View {
         let state = overallState
         Button {
             guard !appState.isLocalMode else { return }
+            if state == .downloaded {
+                // Everything is already on the phone: the button offers to take it off.
+                LibraryRemoval.removeDownloads(ids: songs.map(\.id), name: name ?? "this list")
+                return
+            }
             for song in songs where DownloadService.shared.state(for: song) == .notDownloaded {
                 DownloadService.shared.download(song: song)
             }
@@ -781,9 +810,13 @@ struct DownloadAlbumButton: View {
         if states.allSatisfy({ $0 == .downloaded }) {
             return .downloaded
         } else if states.contains(where: { if case .downloading = $0 { return true }; return false }) {
-            let total = states.compactMap { s -> Double? in
-                if case .downloading(let p) = s { return p }
-                return nil
+            // Finished songs count as done, so the ring only moves forward.
+            let total = states.map { s -> Double in
+                switch s {
+                case .downloading(let p): return p
+                case .downloaded: return 1
+                case .notDownloaded: return 0
+                }
             }.reduce(0, +) / Double(max(1, states.count))
             return .downloading(progress: total)
         } else {
@@ -844,6 +877,9 @@ struct AddToPlaylistSheet: View {
                         Task {
                             do {
                                 try await client.addToPlaylist(playlistID: pl.id, songID: song.id)
+                                await MainActor.run {
+                                    AppleMusicSendStore.shared.songsAdded([song], toServerPlaylistID: pl.id)
+                                }
                                 await PlaylistBackupStore.shared.backup(playlistID: pl.id, client: client)
                                 onAdded(pl.name)
                                 dismiss()

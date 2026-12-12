@@ -56,13 +56,19 @@ struct AlbumContextMenu: ViewModifier {
             }
             Section {
                 Button(role: .destructive) { removeDownload() } label: {
-                    Label(L(.action_remove_download), systemImage: Symbols.trash)
+                    Label("Remove download", systemImage: "iphone.slash")
                 }
                 .disabled(appState.isLocalMode)
+                Button { LibraryRemoval.hide(album: album) } label: {
+                    Label("Hide from library", systemImage: "eye.slash")
+                }
+                ServerDeleteMenuButton(title: "Delete album from server") {
+                    deleteFromServer()
+                }
             }
         } preview: {
             VStack(alignment: .leading, spacing: 10) {
-                ContextAlbumArtwork(url: appState.client?.coverArtURL(id: album.coverArt, size: 600))
+                ContextAlbumArtwork(url: appState.client?.coverArtURL(id: album.coverArt, size: 900))
                     .aspectRatio(1, contentMode: .fit)
                     .frame(width: 240, height: 240)
                 VStack(alignment: .leading, spacing: 2) {
@@ -102,7 +108,7 @@ struct AlbumContextMenu: ViewModifier {
 
     private func queue(next: Bool) {
         Task {
-            let songs = await fetchSongs()
+            let songs = HiddenAlbumStore.shared.visibleSongs(await fetchSongs())
             for song in (next ? songs.reversed() : songs) {
                 if next { audio.playNext(song) } else { audio.addToQueue(song) }
             }
@@ -124,14 +130,14 @@ struct AlbumContextMenu: ViewModifier {
     private func removeDownload() {
         Task {
             let songs = await fetchSongs()
-            var removed = 0
-            for song in songs where DownloadService.shared.state(for: song) == .downloaded {
-                DownloadService.shared.removeDownload(for: song)
-                removed += 1
-            }
-            if removed == 0 {
-                VoltaNotificationCenter.shared.post(L(.notif_no_downloads_to_remove), tone: .info)
-            }
+            LibraryRemoval.removeDownloads(ids: songs.map(\.id), name: album.name)
+        }
+    }
+
+    private func deleteFromServer() {
+        Task {
+            let songs = await fetchSongs()
+            LibraryRemoval.deleteFromServer(album: album, songs: songs)
         }
     }
 
@@ -225,7 +231,7 @@ private struct ContextAlbumArtwork: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .task(id: url) {
-            image = await ArtworkLoader.shared.image(for: url, maxPixelSize: 600)
+            image = await ArtworkLoader.shared.image(for: url, maxPixelSize: 900)
         }
     }
 }

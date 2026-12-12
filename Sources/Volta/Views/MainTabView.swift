@@ -1222,8 +1222,8 @@ struct MainTabView: View {
 #endif
 
     private var usesFullBleedArtwork: Bool {
-        // Sleeve: the phone player's cover is always edge to edge and square.
-        if UIDevice.current.userInterfaceIdiom == .phone { return true }
+        // Only the Square design puts the cover edge to edge on the phone.
+        if UIDevice.current.userInterfaceIdiom == .phone { return PlayerDesign.current == .square }
         return audio.currentLiveArtwork != nil
             || (stylizedPlayerCover && audio.currentArtwork != nil)
     }

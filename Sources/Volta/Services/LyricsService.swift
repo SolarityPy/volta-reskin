@@ -91,6 +91,10 @@ actor LyricsService {
             return cached
         }
         if downloadSource == nil, let local = loadLocalLyrics(for: song) {
+            // Saved lyrics without timings: look once for a timed version.
+            if !Self.isSynced(local), let timed = await syncedUpgrade(for: song, persist: true) {
+                return timed
+            }
             cache[song.id] = local
             AppLogger.shared.log("Lyrics loaded from local storage; song='\(song.title)'; lines=\(local.count)", category: .lyrics)
             return local
@@ -104,6 +108,11 @@ actor LyricsService {
         if downloadSource != .lrclib {
             if let list = try? await client.lyricsBySongId(id: song.id),
                let result = Self.displayLines(from: list), !result.isEmpty {
+                // The server only has plain text: prefer timed lyrics if LRCLIB has them.
+                if downloadSource == nil, !Self.isSynced(result),
+                   let timed = await syncedUpgrade(for: song, persist: persistLocally) {
+                    return timed
+                }
                 cache[song.id] = result
                 if persistLocally {
                     _ = saveLocalLyrics(
@@ -127,6 +136,10 @@ actor LyricsService {
                 title: song.title
             ), !rawText.isEmpty,
                let parsed = LyricsParser.parse(text: rawText), !parsed.lines.isEmpty {
+                if downloadSource == nil, !Self.isSynced(parsed.lines),
+                   let timed = await syncedUpgrade(for: song, persist: persistLocally) {
+                    return timed
+                }
                 cache[song.id] = parsed.lines
                 if persistLocally {
                     _ = saveLocalLyrics(
@@ -699,26 +712,123 @@ actor LyricsService {
 
     // MARK: - LRCLIB
 
+    private var syncedUpgradeTried: Set<String> = []
+
+    private static func isSynced(_ lines: [LyricLine]) -> Bool {
+        lines.first.map { $0.time >= 0 } ?? false
+    }
+
+    /// Timed lyrics from LRCLIB for a song that only has plain text so far.
+    /// Tried once per song per launch.
+    private func syncedUpgrade(for song: Song, persist: Bool) async -> [LyricLine]? {
+        guard !syncedUpgradeTried.contains(song.id) else { return nil }
+        syncedUpgradeTried.insert(song.id)
+        guard let parsed = await fetchLRCLib(song: song), Self.isSynced(parsed.lines) else { return nil }
+        cache[song.id] = parsed.lines
+        if persist {
+            _ = saveLocalLyrics(parsed.lines, for: song, source: "LRCLIB", raw: parsed.raw)
+        }
+        AppLogger.shared.log("Lyrics upgraded to timed from LRCLIB; song='\(song.title)'; lines=\(parsed.lines.count)", category: .lyrics)
+        return parsed.lines
+    }
+
     private func fetchLRCLib(song: Song) async -> ParsedLyricsDocument? {
+        // 1. Exact match on title, artist, album and length.
+        if let exact = await lrclibGet(song: song, includeAlbum: true),
+           let parsed = Self.parseLRCLib(exact) {
+            return parsed
+        }
+        // 2. The album name on the server often differs (deluxe editions,
+        //    singles), so try again without it.
+        if song.album != nil,
+           let loose = await lrclibGet(song: song, includeAlbum: false),
+           let parsed = Self.parseLRCLib(loose) {
+            return parsed
+        }
+        // 3. Search, and take the closest length, preferring synced lyrics.
+        if let found = await lrclibSearch(song: song),
+           let parsed = Self.parseLRCLib(found) {
+            return parsed
+        }
+        AppLogger.shared.log("LRCLIB has no lyrics; song='\(song.title)'", category: .lyrics)
+        return nil
+    }
+
+    private static func lrclibRequest(_ url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue("Volta (https://github.com/countervolts/Volta)", forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
+    private func lrclibGet(song: Song, includeAlbum: Bool) async -> [String: Any]? {
         var components = URLComponents(string: "https://lrclib.net/api/get")!
         var query = [URLQueryItem(name: "track_name", value: song.title)]
         if let artist = song.artist { query.append(URLQueryItem(name: "artist_name", value: artist)) }
-        if let album = song.album { query.append(URLQueryItem(name: "album_name", value: album)) }
+        if includeAlbum, let album = song.album { query.append(URLQueryItem(name: "album_name", value: album)) }
         if let duration = song.duration { query.append(URLQueryItem(name: "duration", value: String(duration))) }
         components.queryItems = query
 
         guard let url = components.url,
-              let (data, response) = try? await URLSession.shared.data(from: url),
+              let (data, response) = try? await URLSession.shared.data(for: Self.lrclibRequest(url)),
               let http = response as? HTTPURLResponse,
               (200...299).contains(http.statusCode),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else {
-            AppLogger.shared.log("LRCLIB request failed or returned invalid response; song='\(song.title)'", category: .lyrics, level: .warning)
-            return nil
-        }
+        else { return nil }
+        return json
+    }
 
-        // LRCLIB exposes syncedLyrics as LRC text and plainLyrics as text. Save
-        // those exact strings locally instead of a parsed-lines JSON rendering.
+    private func lrclibSearch(song: Song) async -> [String: Any]? {
+        var components = URLComponents(string: "https://lrclib.net/api/search")!
+        var query = [URLQueryItem(name: "track_name", value: Self.searchTitle(song.title))]
+        if let artist = song.artist, !artist.isEmpty {
+            // Only the first credited artist: "A, B & C" rarely matches as a whole.
+            let first = artist.components(separatedBy: CharacterSet(charactersIn: ",;&/")).first ?? artist
+            query.append(URLQueryItem(name: "artist_name", value: first.trimmingCharacters(in: .whitespaces)))
+        }
+        components.queryItems = query
+
+        guard let url = components.url,
+              let (data, response) = try? await URLSession.shared.data(for: Self.lrclibRequest(url)),
+              let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let results = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              !results.isEmpty
+        else { return nil }
+
+        func hasSynced(_ item: [String: Any]) -> Bool {
+            !((item["syncedLyrics"] as? String) ?? "").isEmpty
+        }
+        func hasAny(_ item: [String: Any]) -> Bool {
+            hasSynced(item) || !((item["plainLyrics"] as? String) ?? "").isEmpty
+        }
+        func distance(_ item: [String: Any]) -> Double {
+            guard let wanted = song.duration, let length = (item["duration"] as? NSNumber)?.doubleValue else { return 0 }
+            return abs(length - Double(wanted))
+        }
+        // Timed lyrics only fit if the recording is the same length.
+        let synced = results.filter { hasSynced($0) && distance($0) <= 3 }
+        if let best = synced.min(by: { distance($0) < distance($1) }) { return best }
+        let withWords = results.filter { hasAny($0) && distance($0) <= 8 }
+        guard var best = withWords.min(by: { distance($0) < distance($1) }) else { return nil }
+        // A different cut: keep the words, drop timings that would drift.
+        if distance(best) > 3 { best["syncedLyrics"] = "" }
+        return best
+    }
+
+    /// "Song (feat. X) - Remastered 2011" searches better as "Song".
+    private static func searchTitle(_ title: String) -> String {
+        var text = title
+        for pattern in ["\\s*[\\(\\[](feat|ft|with)\\.?[^\\)\\]]*[\\)\\]]", "\\s+-\\s+.*(remaster|version|edit|mix|mono|stereo).*$"] {
+            text = text.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? title : trimmed
+    }
+
+    // LRCLIB exposes syncedLyrics as LRC text and plainLyrics as text. Save
+    // those exact strings locally instead of a parsed-lines JSON rendering.
+    private static func parseLRCLib(_ json: [String: Any]) -> ParsedLyricsDocument? {
         if let synced = json["syncedLyrics"] as? String, !synced.isEmpty,
            let parsed = LyricsParser.parse(text: synced, formatHint: "lrc") {
             return parsed

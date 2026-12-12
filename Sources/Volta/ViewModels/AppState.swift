@@ -58,6 +58,7 @@ final class AppState: ObservableObject {
     private init() {
         // Per-song edits (speed, bass, reverb) follow the playing song.
         SongEditStore.shared.attach(to: audioPlayer)
+        AppleMusicSyncStore.shared.start()
         // `currentTime` advances throughout playback. Relaying AudioPlayer's
         // unfiltered objectWillChange here invalidates every AppState consumer
         // (including hidden tabs and player stages) for each clock update.

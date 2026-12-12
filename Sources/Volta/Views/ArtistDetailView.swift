@@ -269,6 +269,21 @@ struct ArtistDetailView: View {
                     } label: {
                         Label(L(.action_add_to_queue), systemImage: Symbols.queue)
                     }
+                    Section {
+                        if hiddenAlbums.isArtistItselfHidden(vm.seedArtist.id) {
+                            Button {
+                                hiddenAlbums.unhideArtist(id: vm.seedArtist.id)
+                            } label: {
+                                Label("Unhide", systemImage: "eye")
+                            }
+                        } else {
+                            Button {
+                                LibraryRemoval.hideArtist(id: vm.seedArtist.id, name: vm.seedArtist.name)
+                            } label: {
+                                Label("Hide from library", systemImage: "eye.slash")
+                            }
+                        }
+                    }
                 } label: {
                     Image(systemName: Symbols.more)
                         .font(.system(size: 16, weight: .semibold))

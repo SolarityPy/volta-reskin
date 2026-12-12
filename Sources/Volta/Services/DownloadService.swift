@@ -117,8 +117,10 @@ struct DownloadedTrackItem: Identifiable, Equatable, Sendable {
 }
 
 @MainActor
-private final class DownloadItemState: ObservableObject {
-    var state: DownloadState
+/// Per-song download state. Rows observe this directly so a progress tick
+/// redraws one row, not every list that holds the service.
+final class DownloadItemState: ObservableObject {
+    @Published var state: DownloadState
 
     init(_ state: DownloadState) {
         self.state = state
@@ -299,7 +301,10 @@ final class DownloadService: ObservableObject {
     private var artworkAliasMigrationTask: Task<Void, Never>?
 
     private nonisolated static let progressThrottler = DownloadProgressThrottler()
-    private nonisolated static let defaultMaxConcurrent = 2
+    // Sleeve: 4 songs at once (upstream: 2). Navidrome serves raw files
+    // cheaply, and per-connection limits on the tunnel make parallel files
+    // the easy way to use the full line.
+    private nonisolated static let defaultMaxConcurrent = 4
 
     static let artworkSizes = [80, 100, 200, 300, 400, 600, 800]
     private static let canonicalArtworkPixelSize = 1024
@@ -404,6 +409,11 @@ final class DownloadService: ObservableObject {
         guard item.state != state else { return }
         objectWillChange.send()
         item.state = state
+    }
+
+    /// Observable state for one song, for rows that show download progress.
+    func stateObject(for song: Song) -> DownloadItemState {
+        stateItem(for: song.id)
     }
 
     private func stateItem(for id: String) -> DownloadItemState {
@@ -1608,6 +1618,21 @@ final class DownloadService: ObservableObject {
         // their recent-play ordering — so just drop that one cache.
         downloadedRecentCache = nil
         saveManifest(to: manifestURL)
+    }
+
+    /// Bytes on disk for these songs; songs that aren't downloaded count as 0.
+    func downloadedBytes(ids: [String]) -> Int64 {
+        Set(ids).reduce(Int64(0)) { sum, id in
+            guard let record = manifest[id] else { return sum }
+            return sum + Int64(Self.fileSize(at: URL(fileURLWithPath: record.path)))
+        }
+    }
+
+    func downloadedIDs(among ids: [String]) -> [String] {
+        ids.filter { id in
+            guard let record = manifest[id] else { return false }
+            return FileManager.default.fileExists(atPath: record.path)
+        }
     }
 
     func totalDownloadedBytes() -> Int {
