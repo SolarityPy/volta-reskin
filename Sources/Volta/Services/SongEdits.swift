@@ -10,7 +10,9 @@ import os
 struct SongEdit: Codable, Equatable, Sendable {
     /// Playback rate. 0.5...1.5, 1 = original.
     var speed: Double = 1
-    /// Low-shelf boost at 100 Hz in dB. 0...12.
+    /// Low-shelf boost at 100 Hz in dB. 0...24. Up to 12 is a clean shelf;
+    /// past 12 the extra goes into a saturated low band (the distorted
+    /// "bass boosted" sound), then a limiter and a level trim.
     var bassDB: Double = 0
     /// Reverb wet amount. 0...1.
     var reverb: Double = 0
@@ -20,7 +22,9 @@ struct SongEdit: Codable, Equatable, Sendable {
     static let neutral = SongEdit()
 
     static let speedRange: ClosedRange<Double> = 0.5...1.5
-    static let bassRange: ClosedRange<Double> = 0...12
+    static let bassRange: ClosedRange<Double> = 0...24
+    /// Above this the bass is deliberately driven into saturation.
+    static let cleanBassMax: Double = 12
 
     var changesSpeed: Bool { abs(speed - 1) >= 0.005 }
     var needsDSP: Bool { bassDB >= 0.05 || reverb >= 0.005 }
@@ -46,6 +50,8 @@ struct SongEditPreset: Identifiable {
                        edit: SongEdit(speed: 0.85, bassDB: 3, reverb: 0.35, room: 0.85)),
         SongEditPreset(id: "spedup", title: "Sped up",
                        edit: SongEdit(speed: 1.25, bassDB: 0, reverb: 0, room: 0.7)),
+        SongEditPreset(id: "spedupbass", title: "Sped up + bass boosted",
+                       edit: SongEdit(speed: 1.25, bassDB: 18, reverb: 0, room: 0.7)),
         SongEditPreset(id: "bass", title: "Bass boost",
                        edit: SongEdit(speed: 1, bassDB: 6, reverb: 0, room: 0.7)),
         SongEditPreset(id: "hall", title: "Hall",
@@ -212,6 +218,23 @@ final class SongEditDSP {
     private var by1 = [Double](repeating: 0, count: 2)
     private var by2 = [Double](repeating: 0, count: 2)
 
+    // Heavy bass (past +12 dB): the extra gain feeds a 120 Hz low band that
+    // is saturated with tanh and added back, so the low end gets huge and
+    // gritty while vocals stay clean. A stereo-linked limiter and a level
+    // trim follow, so it never hard-clips and isn't painfully loud.
+    private var heavyActive = false
+    private var heavyDrive = 0.0
+    private var heavyTrim: Float = 1
+    private var l0 = 0.0, l1 = 0.0, l2 = 0.0, la1 = 0.0, la2 = 0.0
+    private var lx1 = [Double](repeating: 0, count: 2)
+    private var lx2 = [Double](repeating: 0, count: 2)
+    private var ly1 = [Double](repeating: 0, count: 2)
+    private var ly2 = [Double](repeating: 0, count: 2)
+    private var limiterEnvelope: Float = 0
+    private var limiterRelease: Float = 0.9998
+    private static let heavyCeiling = 0.7
+    private static let limiterThreshold: Float = 0.85
+
     // Reverb: Freeverb (Jezar's public-domain design), 8 combs and 4 allpasses
     // per side, tunings scaled to the sample rate.
     private var reverbActive = false
@@ -257,7 +280,11 @@ final class SongEditDSP {
     }
 
     func reset() {
-        for i in 0..<2 { bx1[i] = 0; bx2[i] = 0; by1[i] = 0; by2[i] = 0 }
+        for i in 0..<2 {
+            bx1[i] = 0; bx2[i] = 0; by1[i] = 0; by2[i] = 0
+            lx1[i] = 0; lx2[i] = 0; ly1[i] = 0; ly2[i] = 0
+        }
+        limiterEnvelope = 0
         for i in combs.indices {
             for j in combs[i].indices { combs[i][j] = 0 }
             combStore[i] = 0
@@ -274,8 +301,32 @@ final class SongEditDSP {
         generation = settings.generation
 
         bassActive = settings.bassDB >= 0.05
+        let wasHeavy = heavyActive
+        heavyActive = settings.bassDB > SongEdit.cleanBassMax + 0.05
+        if heavyActive {
+            let extra = settings.bassDB - SongEdit.cleanBassMax
+            heavyDrive = pow(10, extra / 20) - 1
+            heavyTrim = Float(pow(10, -extra * 0.5 / 20))
+            // RBJ low-pass, 120 Hz, Butterworth Q.
+            let w = 2 * Double.pi * 120 / sampleRate
+            let cosw = cos(w)
+            let alpha = sin(w) / (2 * 0.7071)
+            let d0 = 1 + alpha
+            l0 = (1 - cosw) / 2 / d0
+            l1 = (1 - cosw) / d0
+            l2 = l0
+            la1 = -2 * cosw / d0
+            la2 = (1 - alpha) / d0
+            limiterRelease = Float(exp(-1 / (0.12 * sampleRate)))
+            if !wasHeavy {
+                for i in 0..<2 { lx1[i] = 0; lx2[i] = 0; ly1[i] = 0; ly2[i] = 0 }
+                limiterEnvelope = 0
+            }
+        } else {
+            heavyTrim = 1
+        }
         if bassActive {
-            let gain = settings.bassDB
+            let gain = min(settings.bassDB, SongEdit.cleanBassMax)
             let a = pow(10, gain / 40)
             let w0 = 2 * Double.pi * 100 / sampleRate
             let cosw = cos(w0)
@@ -340,6 +391,24 @@ final class SongEditDSP {
             }
         }
 
+        if bassActive && heavyActive {
+            let drive = heavyDrive
+            let ceiling = Self.heavyCeiling
+            for frame in 0..<frames {
+                let index = frame * stride
+                let xl = Double(left[index])
+                let lowL = l0 * xl + l1 * lx1[0] + l2 * lx2[0] - la1 * ly1[0] - la2 * ly2[0]
+                lx2[0] = lx1[0]; lx1[0] = xl; ly2[0] = ly1[0]; ly1[0] = lowL
+                left[index] = Float(xl + ceiling * tanh(drive * lowL / ceiling))
+                if !isMono {
+                    let xr = Double(right[index])
+                    let lowR = l0 * xr + l1 * lx1[1] + l2 * lx2[1] - la1 * ly1[1] - la2 * ly2[1]
+                    lx2[1] = lx1[1]; lx1[1] = xr; ly2[1] = ly1[1]; ly1[1] = lowR
+                    right[index] = Float(xr + ceiling * tanh(drive * lowR / ceiling))
+                }
+            }
+        }
+
         if reverbRunning {
             let targetWet: Float = reverbActive ? wet : 0
             let targetDry: Float = reverbActive ? dry : 1
@@ -389,9 +458,36 @@ final class SongEditDSP {
             }
         }
 
+        if bassActive && heavyActive {
+            // Stereo-linked peak limiter: instant attack, 120 ms release.
+            let threshold = Self.limiterThreshold
+            let release = limiterRelease
+            var envelope = limiterEnvelope
+            for frame in 0..<frames {
+                let index = frame * stride
+                let peak = isMono ? abs(left[index]) : max(abs(left[index]), abs(right[index]))
+                envelope = peak > envelope ? peak : envelope * release
+                if envelope > threshold {
+                    let gain = threshold / envelope
+                    left[index] *= gain
+                    if !isMono { right[index] *= gain }
+                }
+            }
+            limiterEnvelope = envelope.isFinite ? envelope : 0
+        }
+
         if bassActive || reverbRunning {
             softLimit(left, stride: stride, frames: frames)
             if !isMono { softLimit(right, stride: stride, frames: frames) }
+        }
+
+        if bassActive && heavyActive {
+            let trim = heavyTrim
+            for frame in 0..<frames {
+                let index = frame * stride
+                left[index] *= trim
+                if !isMono { right[index] *= trim }
+            }
         }
     }
 

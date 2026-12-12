@@ -34,7 +34,7 @@ struct SongEditSheet: View {
 
                     control(
                         title: "Bass",
-                        value: edit.bassDB < 0.05 ? "Off" : String(format: "+%.1f dB", edit.bassDB),
+                        value: bassLabel,
                         slider: Slider(value: binding(\.bassDB), in: SongEdit.bassRange, step: 0.5)
                     )
 
@@ -52,7 +52,7 @@ struct SongEditSheet: View {
                         )
                     }
 
-                    Text("Saved for this song. Speed changes pitch with it, like sped-up and slowed edits. With everything off, the file plays untouched.")
+                    Text("Saved for this song. Speed changes pitch with it, like sped-up and slowed edits. Bass past +12 dB is distorted on purpose. With everything off, the file plays untouched.")
                         .font(.footnote)
                         .foregroundStyle(Theme.secondaryText)
                 }
@@ -75,6 +75,12 @@ struct SongEditSheet: View {
         .tint(Theme.accent)
         .presentationDetents([.medium, .large])
         .preferredColorScheme(Theme.colorScheme)
+    }
+
+    private var bassLabel: String {
+        if edit.bassDB < 0.05 { return "Off" }
+        let db = String(format: "+%.1f dB", edit.bassDB)
+        return edit.bassDB > SongEdit.cleanBassMax + 0.05 ? db + ", distorted" : db
     }
 
     private var speedLabel: String {
