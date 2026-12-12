@@ -3731,7 +3731,8 @@ final class AudioPlayer: ObservableObject {
     /// Pixels for the quick first cover and for the full-size one that
     /// replaces it (player, lock screen, CarPlay).
     private static let quickArtworkPixels = 600
-    private static let fullArtworkPixels = 1500
+    private static let fullArtworkPixels = 2000
+    private static let lockScreenArtworkPixels = 3000
 
     /// The tall still cover for the iOS 26 lock screen, when there is one for
     /// the playing song.
@@ -3753,10 +3754,22 @@ final class AudioPlayer: ObservableObject {
         }
         let key = lockScreenCoverKey(for: song)
         if lockScreenCover?.key != key {
-            guard let asset = await LockScreenCover.asset(for: image, key: key) else { return }
+            // The frame is built from the biggest cover the server has, not
+            // the one sized for the player.
+            let source = await loadStaticArtwork(for: song, pixels: Self.lockScreenArtworkPixels) ?? image
+            guard !Task.isCancelled, currentSong?.id == song.id else { return }
+            guard let asset = await LockScreenCover.asset(for: source, key: key) else { return }
             guard !Task.isCancelled, currentSong?.id == song.id else { return }
             lockScreenCover = asset
         }
+        applyNowPlayingAnimatedArtwork(currentLiveArtwork)
+
+        // Then Apple's own tall motion cover for the album, when it has one.
+        guard AppleMotionCover.isEnabled,
+              lockScreenCover?.artworkID.hasPrefix(AppleMotionCover.artworkPrefix) != true,
+              let motion = await AppleMotionCover.asset(for: song, key: key),
+              !Task.isCancelled, currentSong?.id == song.id else { return }
+        lockScreenCover = motion
         applyNowPlayingAnimatedArtwork(currentLiveArtwork)
         AppLogger.shared.log("Lock-screen full cover attached; songID=\(song.id)", category: .playback)
     }

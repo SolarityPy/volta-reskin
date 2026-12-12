@@ -9,6 +9,7 @@ struct PlayerDesignSettingsView: View {
     @AppStorage(PlayerLookSettings.accentFromCoverKey) private var accentFromCover = false
     @AppStorage(PlayerLookSettings.thickScrubberKey) private var thickScrubber = false
     @AppStorage(LockScreenCover.settingKey) private var lockScreenFullCover = true
+    @AppStorage(AppleMotionCover.settingKey) private var lockScreenMotionCover = true
 
     var body: some View {
         ZStack {
@@ -73,10 +74,14 @@ struct PlayerDesignSettingsView: View {
                 Section {
                     Toggle("Full cover on the lock screen", isOn: $lockScreenFullCover)
                         .tint(Theme.accent)
+                    if lockScreenFullCover {
+                        Toggle("Apple Music motion covers", isOn: $lockScreenMotionCover)
+                            .tint(Theme.accent)
+                    }
                 } header: {
                     Text("Lock screen")
                 } footer: {
-                    Text("On iOS 26 and later, the cover fills the lock screen while music plays. iOS only allows this through its animated artwork slot, so Volta hands it a still video of the cover. Low Power Mode and older iOS versions show the normal square cover; tap it to enlarge. Takes effect from the next song.")
+                    Text("On iOS 26 and later, the cover fills the lock screen while music plays. iOS only allows this through its animated artwork slot, so Volta hands it a still video of the cover, cropped at the sides to fill the height. With motion covers on, Volta looks the album up on Apple Music (it sends the song title and artist to Apple's search) and uses Apple's tall animated cover when there is one, 10 to 20 MB per album. Low Power Mode and older iOS versions show the normal square cover; tap it to enlarge. Takes effect from the next song.")
                 }
                 .listRowBackground(Theme.secondaryBackground)
             }
