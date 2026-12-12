@@ -39,6 +39,12 @@ struct SongEditSheet: View {
                     )
 
                     control(
+                        title: "Distortion",
+                        value: edit.distortion < 0.005 ? "Off" : "\(Int((edit.distortion * 100).rounded()))%",
+                        slider: Slider(value: binding(\.distortion), in: 0...1, step: 0.01)
+                    )
+
+                    control(
                         title: "Reverb",
                         value: edit.reverb < 0.005 ? "Off" : "\(Int((edit.reverb * 100).rounded()))%",
                         slider: Slider(value: binding(\.reverb), in: 0...1, step: 0.01)
@@ -52,7 +58,7 @@ struct SongEditSheet: View {
                         )
                     }
 
-                    Text("Saved for this song. Speed changes pitch with it, like sped-up and slowed edits. Bass past +12 dB is distorted on purpose. With everything off, the file plays untouched.")
+                    Text("Saved for this song. Speed changes pitch with it, like sped-up and slowed edits. Bass past +12 dB is thick and saturated. Distortion hard-clips the song, from a little crunch to crushed. With everything off, the file plays untouched.")
                         .font(.footnote)
                         .foregroundStyle(Theme.secondaryText)
                 }
@@ -80,7 +86,7 @@ struct SongEditSheet: View {
     private var bassLabel: String {
         if edit.bassDB < 0.05 { return "Off" }
         let db = String(format: "+%.1f dB", edit.bassDB)
-        return edit.bassDB > SongEdit.cleanBassMax + 0.05 ? db + ", distorted" : db
+        return edit.bassDB > SongEdit.cleanBassMax + 0.05 ? db + ", heavy" : db
     }
 
     private var speedLabel: String {
@@ -121,6 +127,79 @@ struct SongEditSheet: View {
                     .foregroundStyle(Theme.secondaryText)
             }
             slider
+        }
+    }
+}
+
+/// Shows under a playlist's or album's buttons when some of its songs have
+/// edits, with a way to put them all back to the untouched file.
+struct SongEditsResetRow: View {
+    let songs: [Song]
+    /// "playlist" or "album".
+    let scope: String
+
+    @ObservedObject private var store = SongEditStore.shared
+    @State private var confirming = false
+
+    var body: some View {
+        let count = store.editedCount(in: songs.map(\.id))
+        if count > 0 {
+            HStack(spacing: 12) {
+                Text(count == 1 ? "1 song here has edits" : "\(count) songs here have edits")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondaryText)
+                Spacer()
+                Button("Reset edits") { confirming = true }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 12)
+            .confirmationDialog(
+                count == 1
+                    ? "Reset the edit on 1 song in this \(scope)?"
+                    : "Reset the edits on \(count) songs in this \(scope)?",
+                isPresented: $confirming,
+                titleVisibility: .visible
+            ) {
+                Button(count == 1 ? "Reset 1 song" : "Reset \(count) songs", role: .destructive) {
+                    store.reset(songIDs: songs.map(\.id))
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Speed, bass and reverb go back to off. The songs play untouched again.")
+            }
+        }
+    }
+}
+
+/// Settings row: remove every saved song edit.
+struct SongEditsResetAllRow: View {
+    @ObservedObject private var store = SongEditStore.shared
+    @State private var confirming = false
+
+    var body: some View {
+        let count = store.edits.count
+        Button {
+            confirming = true
+        } label: {
+            HStack {
+                Label("Reset all song edits", systemImage: "arrow.uturn.backward")
+                Spacer()
+                Text(count == 0 ? "None" : "\(count)")
+                    .foregroundStyle(Theme.secondaryText)
+            }
+        }
+        .foregroundStyle(count == 0 ? Theme.secondaryText : Theme.primaryText)
+        .disabled(count == 0)
+        .alert(
+            count == 1 ? "Reset the edit on 1 song?" : "Reset the edits on \(count) songs?",
+            isPresented: $confirming
+        ) {
+            Button("Reset", role: .destructive) { store.resetAll() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Every song goes back to the untouched file: no speed change, bass or reverb.")
         }
     }
 }

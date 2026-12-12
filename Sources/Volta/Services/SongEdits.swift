@@ -18,8 +18,29 @@ struct SongEdit: Codable, Equatable, Sendable {
     var reverb: Double = 0
     /// Reverb room size. 0...1.
     var room: Double = 0.7
+    /// Hard clipping, 0...1. 0 is clean; above that the mix is driven into
+    /// a hard clipper (up to +18 dB), the crushed "bass boosted" sound.
+    var distortion: Double = 0
 
     static let neutral = SongEdit()
+
+    init(speed: Double = 1, bassDB: Double = 0, reverb: Double = 0, room: Double = 0.7, distortion: Double = 0) {
+        self.speed = speed
+        self.bassDB = bassDB
+        self.reverb = reverb
+        self.room = room
+        self.distortion = distortion
+    }
+
+    // Edits saved before a field existed still load.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
+        bassDB = try c.decodeIfPresent(Double.self, forKey: .bassDB) ?? 0
+        reverb = try c.decodeIfPresent(Double.self, forKey: .reverb) ?? 0
+        room = try c.decodeIfPresent(Double.self, forKey: .room) ?? 0.7
+        distortion = try c.decodeIfPresent(Double.self, forKey: .distortion) ?? 0
+    }
 
     static let speedRange: ClosedRange<Double> = 0.5...1.5
     static let bassRange: ClosedRange<Double> = 0...24
@@ -27,7 +48,7 @@ struct SongEdit: Codable, Equatable, Sendable {
     static let cleanBassMax: Double = 12
 
     var changesSpeed: Bool { abs(speed - 1) >= 0.005 }
-    var needsDSP: Bool { bassDB >= 0.05 || reverb >= 0.005 }
+    var needsDSP: Bool { bassDB >= 0.05 || reverb >= 0.005 || distortion >= 0.005 }
     var isNeutral: Bool { !changesSpeed && !needsDSP }
 
     func clamped() -> SongEdit {
@@ -35,7 +56,8 @@ struct SongEdit: Codable, Equatable, Sendable {
             speed: min(Self.speedRange.upperBound, max(Self.speedRange.lowerBound, speed.isFinite ? speed : 1)),
             bassDB: min(Self.bassRange.upperBound, max(0, bassDB.isFinite ? bassDB : 0)),
             reverb: min(1, max(0, reverb.isFinite ? reverb : 0)),
-            room: min(1, max(0, room.isFinite ? room : 0.7))
+            room: min(1, max(0, room.isFinite ? room : 0.7)),
+            distortion: min(1, max(0, distortion.isFinite ? distortion : 0))
         )
     }
 }
@@ -51,7 +73,7 @@ struct SongEditPreset: Identifiable {
         SongEditPreset(id: "spedup", title: "Sped up",
                        edit: SongEdit(speed: 1.25, bassDB: 0, reverb: 0, room: 0.7)),
         SongEditPreset(id: "spedupbass", title: "Sped up + bass boosted",
-                       edit: SongEdit(speed: 1.25, bassDB: 18, reverb: 0, room: 0.7)),
+                       edit: SongEdit(speed: 1.25, bassDB: 18, reverb: 0, room: 0.7, distortion: 0.4)),
         SongEditPreset(id: "bass", title: "Bass boost",
                        edit: SongEdit(speed: 1, bassDB: 6, reverb: 0, room: 0.7)),
         SongEditPreset(id: "hall", title: "Hall",
@@ -130,6 +152,38 @@ final class SongEditStore: ObservableObject {
 
     func resetCurrent() { setCurrentEdit(.neutral) }
 
+    /// How many of these songs have a saved edit.
+    func editedCount(in songIDs: [String]) -> Int {
+        guard !edits.isEmpty else { return 0 }
+        return Set(songIDs).filter { edits[$0] != nil }.count
+    }
+
+    /// Puts these songs back to the untouched file.
+    func reset(songIDs: [String]) {
+        let ids = Set(songIDs).filter { edits[$0] != nil }
+        guard !ids.isEmpty else { return }
+        for id in ids { edits.removeValue(forKey: id) }
+        editsChanged()
+    }
+
+    /// Removes every saved edit.
+    func resetAll() {
+        guard !edits.isEmpty else { return }
+        edits.removeAll()
+        editsChanged()
+    }
+
+    private func editsChanged() {
+        let previousWantsTap = SongEditDSPState.shared.wantsTap
+        let wantsTap = edits.values.contains(where: \.needsDSP)
+        SongEditDSPState.shared.setWantsTap(wantsTap)
+        apply(to: AppState.shared.audioPlayer)
+        if wantsTap != previousWantsTap {
+            NotificationCenter.default.post(name: .equalizerToggled, object: nil)
+        }
+        scheduleSave()
+    }
+
     private func apply(to player: AudioPlayer) {
         let edit = currentEdit
         SongEditDSPState.shared.set(edit)
@@ -161,6 +215,7 @@ final class SongEditDSPState: @unchecked Sendable {
         var bassDB: Double = 0
         var reverb: Double = 0
         var room: Double = 0.7
+        var distortion: Double = 0
         var generation: UInt64 = 0
     }
 
@@ -170,7 +225,9 @@ final class SongEditDSPState: @unchecked Sendable {
 
     func set(_ edit: SongEdit) {
         os_unfair_lock_lock(&lock)
-        if value.bassDB != edit.bassDB || value.reverb != edit.reverb || value.room != edit.room {
+        if value.bassDB != edit.bassDB || value.reverb != edit.reverb || value.room != edit.room
+            || value.distortion != edit.distortion {
+            value.distortion = edit.distortion
             value.bassDB = edit.bassDB
             value.reverb = edit.reverb
             value.room = edit.room
@@ -233,6 +290,15 @@ final class SongEditDSP {
     private var limiterEnvelope: Float = 0
     private var limiterRelease: Float = 0.9998
     private static let heavyCeiling = 0.7
+
+    // Distortion: the whole mix is pushed up to +18 dB into a hard clipper.
+    // With a big bass boost the low end hits the ceiling first, so it is the
+    // bass that crushes everything else, like the clipped TikTok edits. The
+    // limiter is skipped (it would prevent the clipping) and the result is
+    // turned down so it is loud but not painful.
+    private var clipActive = false
+    private var clipDrive: Float = 1
+    private var clipTrim: Float = 1
     private static let limiterThreshold: Float = 0.85
 
     // Reverb: Freeverb (Jezar's public-domain design), 8 combs and 4 allpasses
@@ -325,6 +391,11 @@ final class SongEditDSP {
         } else {
             heavyTrim = 1
         }
+        clipActive = settings.distortion >= 0.005
+        if clipActive {
+            clipDrive = Float(pow(10, 18 * settings.distortion / 20))
+            clipTrim = Float(pow(10, -(3 + 5 * settings.distortion) / 20))
+        }
         if bassActive {
             let gain = min(settings.bassDB, SongEdit.cleanBassMax)
             let a = pow(10, gain / 40)
@@ -372,7 +443,7 @@ final class SongEditDSP {
 
         // Let the tail ring out after reverb is switched off.
         let reverbRunning = reverbActive || reverbTail > 0
-        guard bassActive || reverbRunning, frames > 0, !combs.isEmpty else { return }
+        guard bassActive || reverbRunning || clipActive, frames > 0, !combs.isEmpty else { return }
         let isMono = left == right
 
         if bassActive {
@@ -456,6 +527,18 @@ final class SongEditDSP {
             } else {
                 reverbTail = max(0, reverbTail - frames)
             }
+        }
+
+        if clipActive {
+            // Hard clip, then the trim. Nothing after this can exceed the trim.
+            let drive = clipDrive
+            let trim = clipTrim
+            for frame in 0..<frames {
+                let index = frame * stride
+                left[index] = min(1, max(-1, left[index] * drive)) * trim
+                if !isMono { right[index] = min(1, max(-1, right[index] * drive)) * trim }
+            }
+            return
         }
 
         if bassActive && heavyActive {
