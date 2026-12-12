@@ -4,6 +4,8 @@ import UIKit
 /// Get music: search Antra, queue songs and albums, and watch the downloads.
 struct AntraView: View {
     var initialQuery: String = ""
+    /// 0 search, 1 downloads, 2 Apple Music.
+    var initialTab: Int = 0
 
     @ObservedObject private var store = AntraStore.shared
     @EnvironmentObject private var appState: AppState
@@ -70,7 +72,9 @@ struct AntraView: View {
             store.retain()
             guard !didStart else { return }
             didStart = true
+            tab = initialTab
             query = initialQuery
+            guard initialTab == 0 else { return }
             if !initialQuery.trimmingCharacters(in: .whitespaces).isEmpty {
                 runSearch()
             } else {
@@ -879,40 +883,6 @@ struct AntraCover: View {
         }
         .frame(width: side, height: side)
         .clipped()
-    }
-}
-
-/// The row under Volta's own search results.
-struct AntraSearchPrompt: View {
-    let query: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: "arrow.down.circle")
-                    .font(.system(size: 22))
-                    .foregroundStyle(Theme.accent)
-                    .frame(width: 44, height: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Not in your library?")
-                        .font(.body)
-                        .foregroundStyle(Theme.primaryText)
-                    Text("Get \"\(query)\" with Antra")
-                        .font(.caption)
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(Theme.secondaryText)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 

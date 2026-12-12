@@ -527,6 +527,10 @@ final class AntraStore: ObservableObject {
         var artist: String
         /// "Downloading", "Adding to library", "Couldn't get it".
         var failed = false
+        /// AudioPlayer.userPickCount when the song was tapped. If it has
+        /// moved, something else was chosen since, and the song is queued
+        /// next instead of cutting in.
+        var pickCount: UInt64 = 0
     }
 
     @Published private(set) var items: [AntraQueueItem] = []
@@ -795,7 +799,12 @@ final class AntraStore: ObservableObject {
         let item = created.first
             ?? items.last(where: { !$0.url.isEmpty && $0.url == result.url })
         guard let item else { return }
-        pendingPlay = PendingPlay(itemID: item.id, title: result.title, artist: result.artist)
+        pendingPlay = PendingPlay(
+            itemID: item.id,
+            title: result.title,
+            artist: result.artist,
+            pickCount: AppState.shared.audioPlayer.userPickCount
+        )
         ensureStream()
         if item.isDone { requestScan() }
     }
@@ -924,7 +933,13 @@ final class AntraStore: ObservableObject {
             if pendingPlay?.itemID != pending.itemID { return }
             if let song = await Self.findSong(title: pending.title, artist: pending.artist, service: service) {
                 pendingPlay = nil
-                AppState.shared.audioPlayer.play(song: song)
+                let player = AppState.shared.audioPlayer
+                if player.userPickCount == pending.pickCount || player.currentSong == nil {
+                    player.play(song: song)
+                } else {
+                    // Another song was picked while this one downloaded.
+                    player.playNext(song)
+                }
                 return
             }
             if attempt == 5, let subsonic = service as? SubsonicClient {
